@@ -1,0 +1,30 @@
+# Project-local Codex working files
+/AGENTS.md
+/PROGRESS.md
+/.worktrees/
+
+# Local credentials, user data, and generated files
+/tavily-key.txt
+**/tavily-key*.txt
+**/*.dpapi
+**/*.sqlite
+**/*.sqlite*
+**/.env
+**/.env.*
+**/__pycache__/
+**/*.pyc
+**/build/
+/outputs/
+/archive/
+/tests/fixtures/*-fixture.zip
+
+# React, Tauri and local UI tests
+/node_modules/
+/dist/
+/src-tauri/target/
+/src-tauri/gen/
+/test-results/
+/playwright-report/
+.npmrc
+*.tsbuildinfo
+*.log

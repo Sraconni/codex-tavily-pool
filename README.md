@@ -1,0 +1,74 @@
+<p align="center">
+  <img src="assets/mark.svg" alt="" width="64" height="64">
+</p>
+<h1 align="center">codex-tavily-pool</h1>
+<p align="center">Rotate Tavily API keys in Codex through one local MCP server.</p>
+<p align="center">
+  <a href="https://github.com/Sraconni/codex-tavily-pool/releases"><img alt="Windows x64 releases" src="https://img.shields.io/badge/Windows_x64-Releases-4565D8?style=flat-square&amp;logo=github&amp;logoColor=white"></a>
+  <a href="LICENSE"><img alt="GPL-3.0" src="https://img.shields.io/badge/License-GPL--3.0-4565D8?style=flat-square"></a>
+</p>
+
+Each search uses the next enabled key. Check credits, see the rotation order and replace keys without restarting Codex.
+
+## Quick start
+
+On Windows 10 or 11 (x64), install [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/) if needed. Check [Releases](https://github.com/Sraconni/codex-tavily-pool/releases) for `codex-tavily-pool.exe` or build it from source below.
+
+1. **Skills** — Install and update Tavily’s official skills from GitHub.
+2. **MCP server** — Connect Codex to Tavily without editing configuration files.
+3. **Key pool** — Add or import [Tavily API keys](https://app.tavily.com/) into an encrypted local vault.
+
+Restart Codex once after setup. It starts the server on demand, so you can close the manager.
+
+<details>
+<summary><b>Import multiple keys</b></summary>
+
+Use a UTF-8 text file with one key per line. Blank lines, duplicates and `#` comments are skipped.
+
+```text
+tvly-example-00000001
+tvly-example-00000002
+```
+
+Use only keys authorized for the same workload. Keys on one account may share a credit limit.
+
+The app encrypts keys with Windows DPAPI. Your TXT file stays in plain text. Keep it out of Git.
+
+</details>
+
+<details>
+<summary><b>Build from source</b></summary>
+
+Install Node.js 22.12+, Python 3.13, stable Rust (MSVC x64), Visual Studio C++ Build Tools and the Windows SDK. Run from the project root in PowerShell.
+
+```powershell
+npm ci --ignore-scripts
+python build.py release
+.\build\bin\codex-tavily-pool.exe --isolated
+```
+
+Omit `--isolated` to use your own vault and Codex profile.
+
+**Other commands**
+
+```powershell
+# Live development
+python build.py dev
+
+# Offline tests (requires Chrome)
+python build.py tests
+
+# Windows UI tests (requires PowerShell 7)
+npm run test:desktop -- .\build\bin\codex-tavily-pool.exe
+
+# Package the EXE, source and checksums in outputs/<version>/
+python package.py
+```
+
+</details>
+
+## License and credits
+
+- **Code** · [GNU GPL v3.0](LICENSE) · [Third-party notices](THIRD-PARTY-NOTICES.txt)
+- **Skills** · [Tavily Skills](https://github.com/tavily-ai/skills) (MIT)
+- **Icons** · [Kubai Icons](https://icons.kubai.design/) (MIT) · [GitHub](https://github.com/kubai087/kubai-icons)

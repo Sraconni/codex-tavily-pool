@@ -1,0 +1,6 @@
+# Build inputs must be byte-identical across Windows worktrees and source archives.
+* text=auto eol=lf
+*.zip binary
+*.whl binary
+*.png binary
+*.ico binary

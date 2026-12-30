@@ -1,0 +1,38 @@
+[package]
+name = "codex-tavily-pool"
+version = "1.0.0"
+edition = "2021"
+publish = false
+license = "GPL-3.0-only"
+description = "Windows manager for Tavily keys, official skills and the local Codex MCP server"
+default-run = "codex-tavily-pool"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+httpdate = "1"
+reqwest = { version = "0.13", default-features = false, features = ["native-tls"] }
+rusqlite = { version = "0.38", features = ["bundled"] }
+rfd = { version = "0.15", default-features = false }
+sha2 = "0.10"
+tempfile = "3"
+tokio = { version = "1", features = ["sync", "time", "macros"] }
+uuid = { version = "1", features = ["v4"] }
+windows-sys = { version = "0.61", features = ["Win32_Security_Cryptography", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+zeroize = { version = "1", features = ["derive"] }
+zip = { version = "4", default-features = false, features = ["deflate"] }
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+
+[profile.release]
+codegen-units = 8
+strip = true
+lto = "thin"
+
+[profile.dev]
+debug = 0

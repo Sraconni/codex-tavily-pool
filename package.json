@@ -1,0 +1,47 @@
+{
+  "name": "codex-tavily-pool",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "license": "GPL-3.0-only",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "build": "npm run typecheck && vite build",
+    "tauri": "tauri",
+    "desktop": "tauri dev",
+    "build:exe": "tauri build --no-bundle",
+    "test": "vitest run",
+    "test:ui": "playwright test",
+    "test:desktop": "pwsh -NoProfile -NonInteractive -File tests/desktop.ps1",
+    "format": "prettier --write --print-width 110 src tests/*.ts vite.config.ts playwright.config.ts"
+  },
+  "engines": {
+    "node": ">=22.12"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.9.0",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "kubai-icons-react": "0.40.0",
+    "motion": "^12.23.24",
+    "radix-ui": "^1.4.3",
+    "react": "^19.2.3",
+    "react-dom": "^19.2.3",
+    "tailwind-merge": "^3.4.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.56.1",
+    "@tailwindcss/vite": "^4.1.18",
+    "@tauri-apps/cli": "^2.9.0",
+    "@types/node": "^22.18.0",
+    "@types/react": "^19.2.6",
+    "@types/react-dom": "^19.2.3",
+    "@vitejs/plugin-react": "^6.0.0",
+    "prettier": "^3.10.3",
+    "tailwindcss": "^4.1.18",
+    "typescript": "~5.9.3",
+    "vite": "^8.0.0",
+    "vitest": "^5.1.2"
+  }
+}
