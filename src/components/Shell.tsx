@@ -32,7 +32,7 @@ export function TitleBar({ manager, prefs }: { manager: Manager; prefs: Preferen
     <header className="titlebar" data-tauri-drag-region>
       <div className="brand" data-tauri-drag-region>
         <span className="app-mark">
-          <Icon icon={K.Layers} size={18} trigger="hover" />
+          <Icon icon={K.Layers} size={15} trigger="hover" />
         </span>
         <strong data-tauri-drag-region>codex-tavily-pool</strong>
       </div>
@@ -78,7 +78,7 @@ export function Sidebar({ manager: m, prefs }: { manager: Manager; prefs: Prefer
           aria-label={label}
           onClick={() => m.setPage(page)}
         >
-          <Icon icon={icon} size={18} trigger="parent" />
+          <Icon icon={icon} size={16} trigger="parent" />
           <span>{label}</span>
           {state && state.tone !== "muted" && (
             <i aria-label={t[state.label]} className={cn("ml-auto status-dot", state.tone)} />
@@ -103,7 +103,7 @@ export function Sidebar({ manager: m, prefs }: { manager: Manager; prefs: Prefer
       <div className="grow" />
       <Tip side="right" text={t.encryptedHint}>
         <div className="privacy">
-          <Icon icon={K.ShieldCheck} size={17} trigger="none" />
+          <Icon icon={K.ShieldCheck} size={16} trigger="none" />
           <span>{t.encrypted}</span>
         </div>
       </Tip>

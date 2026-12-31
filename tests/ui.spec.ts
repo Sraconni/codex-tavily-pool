@@ -155,6 +155,7 @@ async function open(page: Page, keys = seed, info = component) {
 }
 async function shot(page: Page, name: string) {
   await page.waitForTimeout(250);
+  await expect(page.locator("main.page")).toHaveCSS("opacity", "1");
   await page.screenshot({ path: `build/previews/${name}.png`, animations: "disabled" });
 }
 async function fits(page: Page) {
@@ -165,7 +166,7 @@ async function fits(page: Page) {
         page.evaluate(() =>
           [
             ...document.querySelectorAll(
-              ".shell,.workspace,.pool-inner,.detail-pane,.detail-scroll,.list-scroll,.secondary-page,.key-table, .header-actions, .usage-heading, .toolbar, .dialog-content, .setting-row, .inventory, .detail-actions, .summary, .summary > div, .page-header, .nav-item, .key-table td:nth-child(4), .key-table th:nth-child(4), .stat-table th, .detail-name, .stat-next, .channel-bar",
+              ".shell,.workspace,.pool-inner,.detail-pane,.detail-scroll,.list-scroll,.secondary-page,.key-table, .header-actions, .usage-heading, .toolbar, .dialog-content, .setting-row, .inventory, .detail-actions, .summary, .summary > div, .page-header, .nav-item, .key-table td:nth-child(4), .key-table th:nth-child(4), .stat-table th, .detail-name, .feature-line, .action-row, .tool-calls, .license-row, .channel-bar",
             ),
           ]
             .filter((x) => {
@@ -233,6 +234,159 @@ test("list, details, stats, setup and settings at desktop widths", async ({ page
   await fits(page);
 });
 
+test("plain icons follow rotation and keep the app mark distinct", async ({ page }) => {
+  await open(page);
+  const color = (selector: string) =>
+    page
+      .locator(selector)
+      .first()
+      .evaluate((el) => getComputedStyle(el).color);
+  const muted = await color(".key-button .mask");
+  const active = await color(".next-text");
+  expect(active).not.toBe(muted);
+  const checkIcons = async (selector: string, colors: string[]) => {
+    const icons = page.locator(selector);
+    await expect(icons.locator("svg")).toHaveCount(colors.length);
+    const actual = await icons.evaluateAll((items) =>
+      items.map((item) => {
+        const style = getComputedStyle(item);
+        return [
+          getComputedStyle(item.querySelector("svg")!).color,
+          style.backgroundColor,
+          style.backgroundImage,
+        ];
+      }),
+    );
+    expect(actual).toEqual(colors.map((tone) => [tone, "rgba(0, 0, 0, 0)", "none"]));
+  };
+  await checkIcons(".key-button .avatar", [active, muted, muted, muted, muted, muted]);
+  await page.getByRole("switch", { name: "启用 日常搜索" }).click();
+  await expect(page.locator(".next-text")).toHaveText("文档检索");
+  await checkIcons(".key-button .avatar", [muted, active, muted, muted, muted, muted]);
+  await page.locator(".key-button").nth(1).click();
+  await checkIcons(".detail-name .avatar", [active]);
+  for (const [label, count] of [
+    ["MCP 服务", 5],
+    ["Skills", 6],
+  ] as const) {
+    await button(page, label).click();
+    await expect(page.locator(".feature-line .action-row")).toBeVisible();
+    await checkIcons(".inventory .avatar", Array(count).fill(muted));
+    for (const action of await page.locator(".action-row button").all()) {
+      await expect(action.locator("svg")).toHaveCSS(
+        "color",
+        await action.evaluate((el) => getComputedStyle(el).color),
+      );
+    }
+  }
+  await button(page, "设置").click();
+  await expect(page.locator(".app-mark")).toHaveCount(1);
+  await expect(page.locator(".titlebar .app-mark")).toHaveCSS("background-image", /linear-gradient/);
+});
+
+test("usage pairs each tool with its count and next key, and opens the sorted key's breakdown", async ({
+  page,
+}) => {
+  await open(page);
+  await expect(page.locator(".summary strong")).toHaveText(["5 / 6", "日常搜索"]);
+  await button(page, "调用统计").click();
+  await expect(page.locator(".usage-total strong")).toHaveText("2,073");
+  const tools = page.locator(".tool-usage");
+  await expect(tools.locator("tbody td:first-child")).toHaveText([
+    "搜索",
+    "提取",
+    "站点地图",
+    "抓取",
+    "研究",
+  ]);
+  await expect(tools.locator(".tool-calls span")).toHaveText(["1,419", "311", "160", "101", "82"]);
+  await expect(tools.locator("tbody td:last-child")).toHaveText([
+    "日常搜索",
+    "文档检索",
+    "日常搜索",
+    "项目研究",
+    "开发调试",
+  ]);
+  const first = page.locator(".per-key .usage-key").first();
+  await expect(first).toHaveText("团队备用");
+  await button(page, "合计").click();
+  await expect(first).toHaveText("开发调试");
+  await first.press("Enter");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toHaveAccessibleName("开发调试");
+  await expect(dialog.locator(".channel-bar strong")).toHaveText(["40", "8", "2", "1", "2"]);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(first).toBeFocused();
+  await expect(page.locator("th[aria-sort=ascending]")).toHaveText("合计");
+});
+
+test("empty usage has zero-width bars and no misleading next key", async ({ page }) => {
+  await open(page, []);
+  await button(page, "调用统计").click();
+  await expect(page.locator(".usage-total strong")).toHaveText("0");
+  await expect(page.locator(".tool-usage .mini-meter i")).toHaveCount(5);
+  for (const bar of await page.locator(".tool-usage .mini-meter i").all()) {
+    await expect(bar).toHaveCSS("width", "0px");
+  }
+  await expect(page.locator(".per-key")).toHaveCount(0);
+  await expect(page.locator(".statistics")).toContainText("还没有调用记录");
+});
+
+test("Skills keeps partial installs visible and gates removal behind the menu and confirmation", async ({
+  page,
+}) => {
+  await open(page, seed, {
+    ...component,
+    manual: 5,
+    present: component.present.filter((name) => name !== "tavily-list"),
+  });
+  await button(page, "Skills").click();
+  await expect(page.locator(".skill-row").filter({ hasText: "tavily-list" })).toContainText("缺失");
+  await expect(page.locator(".skill-row .flag")).toHaveCount(5);
+  await expect(page.getByRole("menuitem")).toHaveCount(0);
+  await button(page, "更多操作").press("Enter");
+  await page.getByRole("menuitem", { name: "移除 Skills" }).press("Enter");
+  await expect(page.getByRole("dialog")).toContainText("不会移除密钥");
+  await button(page, "取消").click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(button(page, "更多操作")).toBeFocused();
+  await button(page, "更多操作").evaluate((element: HTMLButtonElement) => element.click());
+  await expect(page.getByRole("menuitem", { name: "刷新状态" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menuitem")).toHaveCount(0);
+  await expect(page.locator(".skill-row")).toHaveCount(6);
+});
+
+test("action menus tolerate WebView2's momentary blur but dismiss on window switches", async ({ page }) => {
+  await open(page);
+  await button(page, "MCP 服务").click();
+  const more = button(page, "更多操作");
+  const remove = page.getByRole("menuitem", { name: "卸载本地 MCP" });
+  await more.click();
+  await remove.evaluate((item) => {
+    item.focus();
+    Object.defineProperty(document, "hasFocus", { configurable: true, value: () => false });
+    window.dispatchEvent(new Event("blur"));
+    Reflect.deleteProperty(document, "hasFocus");
+    window.dispatchEvent(new Event("focus"));
+  });
+  await expect(remove).toBeVisible();
+  await remove.click();
+  await expect(button(page, "确认卸载")).toBeVisible();
+  await button(page, "取消").click();
+  await expect(more).toBeFocused();
+  await more.click();
+  await expect(remove).toBeVisible();
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hasFocus", { configurable: true, value: () => false });
+    window.dispatchEvent(new Event("blur"));
+  });
+  await expect(remove).toHaveCount(0);
+  await page.evaluate(() => Reflect.deleteProperty(document, "hasFocus"));
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
 test("search, filter, manual usage, rotate, edit, cancel deletion, import preview", async ({ page }) => {
   await open(page);
   await page.keyboard.press("Control+f");
@@ -282,7 +436,7 @@ test("first launch and guarded last key", async ({ page }) => {
   await shot(page, "form");
   await page.getByLabel("API Key").fill("tvly-simulated-only-5441");
   await page.getByRole("button", { name: "保存密钥" }).click();
-  await expect(page.getByText("tvly-•••• 5441")).toBeVisible();
+  await expect(page.getByText("•••• 5441", { exact: true })).toBeVisible();
   await expect(page.locator("body")).not.toContainText("simulated-only");
   await page.getByRole("switch").click();
   await expect(page.getByRole("dialog")).toContainText("停用最后一把");
@@ -300,7 +454,7 @@ test("animated Kubai trigger, reduced motion and confirmation boundaries", async
   await gear.hover({ position: { x: 60, y: 16 } });
   await expect.poll(async () => svg.innerHTML(), { intervals: [50, 75, 125] }).not.toBe(still);
   await gear.click();
-  await page.getByRole("switch", { name: "界面动效" }).click();
+  await page.getByRole("switch", { name: "图标动画与页面过渡" }).click();
   await page.mouse.move(400, 420);
   await page.waitForTimeout(200);
   const quiet = await svg.innerHTML();
@@ -311,7 +465,8 @@ test("animated Kubai trigger, reduced motion and confirmation boundaries", async
   await expect(page.getByRole("switch", { name: "优先使用 Tavily" })).toBeDisabled();
   await page.getByRole("button", { name: "检测服务" }).click();
   await expect(page.getByText(/工具 5\/5/)).toBeVisible();
-  await page.getByRole("button", { name: "卸载本地 MCP" }).click();
+  await button(page, "更多操作").click();
+  await page.getByRole("menuitem", { name: "卸载本地 MCP" }).click();
   await expect(page.getByRole("dialog")).toContainText("均会保留");
   await page.getByRole("button", { name: "取消" }).click();
   await page.getByRole("button", { name: "Skills", exact: true }).click();
@@ -361,7 +516,9 @@ test("system appearance and accessibility settings override motion", async ({ pa
   await expect(page.locator("html")).toHaveClass(/dark/);
   await expect(page.locator("html")).toHaveClass(/still/);
   await page.getByRole("button", { name: "设置", exact: true }).click();
-  await expect(page.getByRole("switch", { name: "界面动效" })).toBeDisabled();
+  const motion = page.getByRole("switch", { name: "图标动画与页面过渡" });
+  await expect(motion).toBeDisabled();
+  await expect(motion).toHaveAccessibleDescription("系统设置已减少动态效果。");
   await page.getByRole("button", { name: "浅色", exact: true }).click();
   await expect(page.locator("html")).not.toHaveClass(/dark/);
   await page.reload();
@@ -562,7 +719,8 @@ test("English actions, import, validation, refresh and setup feedback", async ({
   await button(page, "MCP server").click();
   await button(page, "Test server").click();
   await expect(page.getByText(/5\/5 tools verified/)).toBeVisible();
-  await button(page, "Uninstall MCP").click();
+  await button(page, "More actions").click();
+  await page.getByRole("menuitem", { name: "Uninstall MCP" }).click();
   await expect(page.getByRole("dialog")).toContainText("will be kept");
   await englishOnly(page);
   await button(page, "Cancel").click();
@@ -634,7 +792,10 @@ test("unrecognized preferences fall back to Chinese without losing theme or moti
   await expect(page.locator("html")).toHaveClass(/still/);
   await switchToEnglish(page);
   await expect(button(page, "Dark")).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByRole("switch", { name: "Animations" })).toHaveAttribute("aria-checked", "false");
+  await expect(page.getByRole("switch", { name: "Icon animations and page transitions" })).toHaveAttribute(
+    "aria-checked",
+    "false",
+  );
   await button(page, "Key pool").click();
   await shot(page, "dark-en");
 });
@@ -689,6 +850,31 @@ test("English disclosures, failure recovery and setup confirmation stay readable
   await fits(page);
 });
 
+test("Settings keeps paths selectable, explains encryption and links to MCP", async ({ page }) => {
+  await open(page);
+  await button(page, "设置").click();
+  const appearance = page.getByRole("region", { name: "外观" });
+  await expect(appearance.locator("p")).toHaveCount(0);
+  await expect(appearance.getByRole("group", { name: "界面语言" })).toBeVisible();
+  await expect(appearance.getByRole("group", { name: "窗口主题" })).toBeVisible();
+  const local = page.getByRole("region", { name: "本机数据" });
+  const paths = local.locator(".selectable");
+  await expect(paths).toHaveText([
+    "C:\\Users\\Example\\AppData\\Local\\io.github.sraconni.codex-tavily-pool\\data",
+    component.codex,
+  ]);
+  await expect(paths.first()).toHaveCSS("user-select", "text");
+  await appearance.getByRole("switch").press("Tab");
+  await expect(local.getByText("已加密", { exact: true })).toBeFocused();
+  await expect(page.getByRole("tooltip")).toContainText("Windows DPAPI");
+  await page.keyboard.press("Escape");
+  await button(page, "English").click();
+  await page.getByText("Encrypted", { exact: true }).hover();
+  await expect(page.getByRole("tooltip")).toContainText("DPAPI");
+  await button(page, "Manage MCP").click();
+  await expect(page.locator("h1")).toHaveText("MCP server");
+});
+
 test("About and Credits are separate and open the three documented links", async ({ page }) => {
   await open(page);
   await page.evaluate(() => {
@@ -710,23 +896,45 @@ test("About and Credits are separate and open the three documented links", async
   await button(page, "设置").click();
   const about = page.getByRole("region", { name: "关于" });
   await expect(about).toBeVisible();
-  await expect(page.getByText("启用图标动画与页面过渡。", { exact: true })).toBeVisible();
+  await expect(page.getByText("图标动画与页面过渡", { exact: true })).toBeVisible();
   await expect(page.locator(".settings")).not.toContainText("Kubai 图标");
   const credits = page.getByRole("region", { name: "致谢" });
   await expect(credits).toBeInViewport({ ratio: 1 });
   await expect(credits.getByText("codex-tavily-pool")).toHaveCount(0);
   await expect(about.locator("strong")).toHaveText("codex-tavily-pool");
   expect(manifest.version).toMatch(/^\d+\.\d+\.\d+$/);
-  await expect(about.locator("p")).toHaveText(`GPL-3.0 协议 · ${manifest.version} · Windows x64`);
+  await expect(about.locator("p")).toHaveText(`版本 ${manifest.version} · Windows x64`);
+  await expect(about.getByRole("button", { name: "GPL-3.0 协议" }).locator("svg")).toHaveCount(2);
   await expect(about).not.toContainText("Kubai Icons");
   await expect(credits.locator("strong")).toHaveText("Kubai Icons");
   await expect(credits.locator("p")).toHaveText("MIT 协议");
   await expect(about.getByRole("link")).toHaveText(["GitHub"]);
   await expect(credits.getByRole("link")).toHaveText(["官方网站", "GitHub"]);
-  const github = about.or(credits).getByRole("link", { name: /GitHub$/ });
-  const edges = await github.evaluateAll((items) => items.map((item) => item.getBoundingClientRect().right));
-  expect(edges).toHaveLength(2);
-  expect(edges[0]).toBeCloseTo(edges[1], 0);
+  const checkLicenseRows = async () => {
+    const entries = page.locator(".settings .license-row");
+    await expect(entries).toHaveCount(2);
+    const positions = await entries.evaluateAll((items) =>
+      items.map((item) => {
+        const row = item.previousElementSibling!;
+        const project = row.getBoundingClientRect();
+        const button = item.getBoundingClientRect();
+        const name = row.querySelector("strong")!.getBoundingClientRect();
+        const github = row.querySelector("a:last-child")!.getBoundingClientRect();
+        return {
+          name: name.left,
+          github: github.right,
+          below: button.top >= project.bottom,
+          fullWidth: button.width === project.width,
+          aligned: name.left === button.left,
+          height: button.height,
+        };
+      }),
+    );
+    expect(positions[0]).toMatchObject({ below: true, fullWidth: true, aligned: true });
+    expect(positions[0].height).toBeGreaterThanOrEqual(40);
+    expect(positions[0]).toEqual(positions[1]);
+  };
+  await checkLicenseRows();
   const links = about.or(credits).getByRole("link");
   for (const [i, url] of expected.entries()) {
     const link = links.nth(i);
@@ -750,12 +958,12 @@ test("About and Credits are separate and open the three documented links", async
   await expect(page.getByRole("dialog")).toBeVisible();
   await page.keyboard.press("Escape");
   await button(page, "English").click();
-  await expect(page.getByText("Animate icons and page transitions.", { exact: true })).toBeVisible();
+  await expect(page.getByText("Icon animations and page transitions", { exact: true })).toBeVisible();
   await button(page, "Dark").click();
   const enAbout = page.getByRole("region", { name: "About" });
   await expect(enAbout.getByRole("link")).toHaveText(["GitHub"]);
   await expect(enAbout).not.toContainText("Kubai Icons");
-  await expect(enAbout.locator("p")).toHaveText(`GPL-3.0 License · ${manifest.version} · Windows x64`);
+  await expect(enAbout.locator("p")).toHaveText(`Version ${manifest.version} · Windows x64`);
   await expect(page.getByRole("button", { name: "Help", exact: true })).toHaveCount(1);
   await expect(enAbout.getByRole("button")).toHaveText("GPL-3.0 License");
   const en = page.getByRole("region", { name: "Credits" });
@@ -763,10 +971,12 @@ test("About and Credits are separate and open the three documented links", async
   await expect(en.getByRole("link")).toHaveText(["Website", "GitHub"]);
   await expect(en.getByRole("link", { name: "Kubai Icons · Website" })).toHaveAttribute("href", expected[1]);
   await expect(en).toBeInViewport({ ratio: 1 });
+  await checkLicenseRows();
   await shot(page, "about-en-dark");
   await page.setViewportSize({ width: 640, height: 420 });
   await en.getByRole("link").last().scrollIntoViewIfNeeded();
   await fits(page);
+  await checkLicenseRows();
   await expect(enAbout.getByRole("link")).toBeInViewport();
   await expect(en.getByRole("link").last()).toBeInViewport();
   await shot(page, "about-en-small");
@@ -793,6 +1003,7 @@ test("license reader uses the complete local texts in both languages", async ({ 
   await expect(dialog.getByRole("searchbox")).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
+  await expect(button(page, "GPL-3.0 协议")).toBeFocused();
   await button(page, "第三方开源许可").click();
   await expect.poll(() => text.textContent()).toBe(notices);
   const find = dialog.getByRole("searchbox");

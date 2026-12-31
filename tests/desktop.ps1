@@ -84,17 +84,25 @@ function Find-TestControl([string]$Name, [string]$Type='Button', [int]$Index=0, 
     throw "Missing $Type $Name"
 }
 
-function Invoke-TestButton([string]$Name, [int]$Index=0) {
+function Invoke-TestButton([string]$Name, [int]$Index=0, [string]$Type='Button') {
     $invoke=$null
     for ($i=0; $i -lt 25; $i++) {
-        $control = Find-TestControl $Name 'Button' $Index
-        if ($control.Current.IsEnabled -and $control.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$invoke)) {
-            $invoke.Invoke()
-            Start-Sleep -Milliseconds 350
-            return
-        }
-        if ($control.Current.IsEnabled -and $control.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern,[ref]$invoke)) {
-            $invoke.Toggle()
+        $control = Find-TestControl $Name $Type $Index
+        if ($control.Current.IsEnabled) {
+            try {
+                # WebView2 exposes buttons with aria-haspopup as expand/collapse controls.
+                if ($control.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern,[ref]$invoke)) {
+                    $invoke.Expand()
+                } elseif ($control.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$invoke)) {
+                    $invoke.Invoke()
+                } elseif ($control.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern,[ref]$invoke)) {
+                    $invoke.Toggle()
+                } else {
+                    throw 'No supported activation pattern'
+                }
+            } catch {
+                throw "Cannot activate $Type $Name ($($control.GetSupportedPatterns().ProgrammaticName -join ', ')): $_"
+            }
             Start-Sleep -Milliseconds 350
             return
         }
@@ -264,13 +272,13 @@ try {
     Invoke-TestButton 'Skills'
     Invoke-TestButton '离线安装*'
     Invoke-TestButton '确认安装'
-    [void](Find-TestControl '移除 Skills')
+    [void](Find-TestControl '已安装 6 / 6' 'Text')
     $installed=Get-ChildItem -LiteralPath (Join-Path $sandbox '.codex\skills') -Directory -Filter 'tavily-*'
     Assert-TestCondition ($installed.Count -eq 6) 'install six bundled Skills'
     Invoke-TestButton 'MCP 服务'
     Invoke-TestButton '安装并启用'
     Invoke-TestButton '安装并启用' 0
-    [void](Find-TestControl '卸载本地 MCP')
+    [void](Find-TestControl '检测服务')
     Assert-TestCondition (([IO.File]::ReadAllText($config)).Contains('tavily_local') -and ([IO.File]::ReadAllText($pref)).Contains('tavily_local')) 'local MCP registration with optional preference'
     Assert-TestCondition (([IO.File]::ReadAllText($config)).Contains("$identifier/runtime/") -and !(Test-Path -LiteralPath $old)) 'MCP runs from the application runtime and does not recreate the old directory'
     Toggle-TestSwitch '优先使用 Tavily'
@@ -287,7 +295,9 @@ try {
     $version = (Get-Content -LiteralPath (Join-Path $project 'package.json') -Raw | ConvertFrom-Json).version
     Assert-TestCondition ($binary.VersionInfo.ProductVersion -eq $version) 'Windows product version matches package'
     Assert-TestCondition ($version -cmatch '^[0-9]+\.[0-9]+\.[0-9]+$') 'App version uses three numeric components'
-    [void](Find-TestControl "*$version · Windows x64" 'Text')
+    [void](Find-TestControl "版本 $version*" 'Text')
+    [void](Find-TestControl '*Windows x64' 'Text')
+    [void](Find-TestControl '已加密' 'Text')
     Invoke-TestButton 'GPL-3.0 协议'
     [void](Find-TestControl '*GNU GENERAL PUBLIC LICENSE*' 'Text')
     Invoke-TestButton '关闭对话框'
@@ -325,7 +335,9 @@ try {
     'PASS English duplicate warning and local server test'
     Invoke-TestButton 'Settings'
     [void](Find-TestControl 'GPL-3.0 License')
-    [void](Find-TestControl "*$version · Windows x64" 'Text')
+    [void](Find-TestControl "Version $version*" 'Text')
+    [void](Find-TestControl '*Windows x64' 'Text')
+    [void](Find-TestControl 'Encrypted' 'Text')
     Invoke-TestButton 'Third-party licenses'
     [void](Find-TestControl '*libmpdec*' 'Text')
     Invoke-TestButton 'Close dialog'
@@ -338,13 +350,19 @@ try {
     Assert-TestCondition ($dark -eq 'On') 'restore encrypted data and appearance after restart'
     Invoke-TestButton '调用统计'
     [void](Find-TestControl '密钥调用明细' 'Text')
+    Invoke-TestButton '文档查询，尾号 9CE1'
+    [void](Find-TestControl '调用分布' 'Text')
+    Invoke-TestButton '关闭对话框'
+    'PASS open and close the per-key usage details'
     Invoke-TestButton 'MCP 服务'
-    Invoke-TestButton '卸载本地 MCP'
+    Invoke-TestButton '更多操作'
+    Invoke-TestButton '卸载本地 MCP' -Type 'MenuItem'
     Invoke-TestButton '确认卸载'
     [void](Find-TestControl '安装并启用')
     Assert-TestCondition (!(Test-Path -LiteralPath $config) -and !(Test-Path -LiteralPath $pref) -and (Test-Path -LiteralPath $vault)) 'uninstall without removing data'
     Invoke-TestButton 'Skills'
-    Invoke-TestButton '移除 Skills'
+    Invoke-TestButton '更多操作'
+    Invoke-TestButton '移除 Skills' -Type 'MenuItem'
     Invoke-TestButton '确认移除'
     [void](Find-TestControl '离线安装*')
     Invoke-TestButton '密钥池'

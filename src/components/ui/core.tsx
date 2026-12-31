@@ -1,6 +1,14 @@
-import { createContext, useContext, useEffect, useState, type ComponentProps, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import { cva, type VariantProps } from "class-variance-authority";
-import { Dialog, Slot, Switch as SwitchPrimitive, Tooltip } from "radix-ui";
+import { Dialog, DropdownMenu, Slot, Switch as SwitchPrimitive, Tooltip } from "radix-ui";
 import type { KubaiIconComponent, KubaiIconProps } from "kubai-icons-react/line";
 import { cn } from "@/lib/utils";
 import * as K from "../icons";
@@ -97,11 +105,11 @@ export function Switch({ className, ...props }: ComponentProps<typeof SwitchPrim
       {...props}
       data-slot="switch"
       className={cn(
-        "switch inline-flex h-[19px] w-[33px] shrink-0 items-center rounded-full p-0.5 transition-colors data-[state=checked]:bg-primary data-[state=unchecked]:bg-switch disabled:opacity-50",
+        "switch inline-flex h-[18px] w-[32px] shrink-0 items-center rounded-full p-[3px] transition-colors data-[state=checked]:bg-primary data-[state=unchecked]:bg-switch disabled:opacity-50",
         className,
       )}
     >
-      <SwitchPrimitive.Thumb className="pointer-events-none block size-[15px] rounded-full bg-white shadow-sm transition-transform data-[state=checked]:translate-x-[14px] dark:data-[state=checked]:bg-primary-foreground" />
+      <SwitchPrimitive.Thumb className="pointer-events-none block size-[12px] rounded-full bg-white shadow-sm transition-transform data-[state=checked]:translate-x-[14px] dark:data-[state=checked]:bg-primary-foreground" />
     </SwitchPrimitive.Root>
   );
 }
@@ -144,6 +152,59 @@ export function IconButton({
   );
 }
 
+export function ActionMenu({
+  label,
+  outlined,
+  disabled,
+  children,
+}: {
+  label: string;
+  outlined?: boolean;
+  disabled?: boolean;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const blurTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(blurTimer.current), []);
+
+  function changeOpen(next: boolean) {
+    window.clearTimeout(blurTimer.current);
+    // WebView2 briefly blurs the window before dispatching a UI Automation click.
+    // Defer only a blur dismissal so the menu item can still receive that click.
+    if (!next && !document.hasFocus()) {
+      blurTimer.current = window.setTimeout(() => {
+        if (!document.hasFocus()) setOpen(false);
+      }, 80);
+      return;
+    }
+    setOpen(next);
+  }
+
+  return (
+    <DropdownMenu.Root open={open} onOpenChange={changeOpen}>
+      <DropdownMenu.Trigger asChild>
+        <Button
+          variant={outlined ? "outline" : "ghost"}
+          size={outlined ? "default" : "icon-sm"}
+          aria-label={label}
+          disabled={disabled}
+          onClick={(event) => {
+            // WebView2 accessibility actions can send a click without Radix's pointerdown or keydown.
+            if (event.detail === 0) changeOpen(!open);
+          }}
+        >
+          <Icon icon={K.MoreHorizontal} aria-hidden="true" />
+        </Button>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content className="menu" align="end" sideOffset={4} collisionPadding={8}>
+          {children}
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
+  );
+}
+
 export function Modal({
   title,
   intro,
@@ -162,6 +223,13 @@ export function Modal({
   className?: string;
 }) {
   const t = useLocale();
+  // The manager mounts dialogs without a Dialog.Trigger. Menu items disappear on selection.
+  const [opener] = useState(() => {
+    const active = document.activeElement;
+    if (!(active instanceof HTMLElement)) return null;
+    const triggerId = active.closest('[role="menu"]')?.getAttribute("aria-labelledby");
+    return triggerId ? document.getElementById(triggerId) : active;
+  });
   return (
     <Dialog.Root
       open
@@ -173,6 +241,11 @@ export function Modal({
         <Dialog.Overlay className="dialog-overlay" />
         <Dialog.Content
           className={cn("dialog-content", wide && "wide", className)}
+          onCloseAutoFocus={(event) => {
+            if (!opener?.isConnected || document.querySelector('[role="dialog"]')) return;
+            event.preventDefault();
+            opener.focus({ preventScroll: true });
+          }}
           onOpenAutoFocus={(event) => {
             const first = (event.currentTarget as HTMLElement).querySelector<HTMLElement>(
               "[data-initial-focus]",
@@ -207,12 +280,12 @@ export function Modal({
 }
 
 type Label = { [K in keyof Dictionary]: Dictionary[K] extends string ? K : never }[keyof Dictionary];
-export function Flag({ label, tone }: { label: Label; tone: string }) {
+export function Flag({ label, tone, children }: { label: Label; tone: string; children?: ReactNode }) {
   const t = useLocale();
   return (
     <span className={cn("flag", tone)}>
       <i className="status-dot" />
-      {t[label]}
+      {children ?? t[label]}
     </span>
   );
 }
@@ -242,35 +315,22 @@ export function Note({
 
 export function Avatar({
   icon,
-  tone = "blue",
-  className,
+  tone = "muted",
 }: {
   icon: IconType;
-  tone?: string;
-  className?: string;
+  tone?: "muted" | "blue" | "green" | "danger";
 }) {
   return (
-    <span className={cn("avatar", tone, className)}>
+    <span className={cn("avatar", tone)} aria-hidden="true">
       <Icon icon={icon} size={18} />
     </span>
   );
 }
 
-export function PageHeader({
-  children,
-  title,
-  count,
-}: {
-  children?: ReactNode;
-  title: string;
-  count?: string | number;
-}) {
+export function PageHeader({ children, title }: { children?: ReactNode; title: string }) {
   return (
     <header className="page-header">
-      <div className="flex items-center gap-2.5">
-        <h1>{title}</h1>
-        {count !== undefined && <span className="count">{count}</span>}
-      </div>
+      <h1>{title}</h1>
       {children && <div className="header-actions">{children}</div>}
     </header>
   );

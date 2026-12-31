@@ -7,13 +7,12 @@ import { cn, now, sum } from "@/lib/utils";
 import { Avatar, Button, Flag, Icon, IconButton, Note, Switch, Tip } from "./ui/core";
 import * as K from "./icons";
 
-export function keyTone(id: string) {
-  const colors = ["blue", "cyan", "purple", "green", "amber", "indigo"];
-  return colors[(parseInt(id.slice(-4), 16) || 0) % colors.length];
-}
-
-export function Mask({ row }: { row: KeyRow }) {
-  return <span className="mask">tvly-•••• {row.suffix}</span>;
+export function Mask({ row, compact }: { row: KeyRow; compact?: boolean }) {
+  return (
+    <span className="mask">
+      {compact ? "" : "tvly-"}•••• {row.suffix}
+    </span>
+  );
 }
 
 export function Distribution({ calls, scale }: { calls: number[]; scale?: number }) {
@@ -135,6 +134,7 @@ export function Detail({
   const t = useLocale();
   const checking = mgr.progress?.id === row.id;
   const paused = row.until > now();
+  const next = data.globalUntil <= now() && data.next[0] === row.id;
   return (
     <>
       <div className="detail-header">
@@ -143,7 +143,7 @@ export function Detail({
       </div>
       <div className="detail-scroll">
         <div className="detail-name">
-          <Avatar icon={K.KeyRound} tone={row.enabled ? keyTone(row.id) : "muted"} />
+          <Avatar icon={K.KeyRound} tone={data.statsOnline && next ? "blue" : "muted"} />
           <div className="min-w-0 grow">
             <Tip text={row.name}>
               <h2 className="truncate">{row.name}</h2>
@@ -164,8 +164,7 @@ export function Detail({
         ) : paused ? (
           <Note tone="amber">{t.keyPause(t[cooldownReason(row.reason)], t.timestamp(row.until, true))}</Note>
         ) : (
-          data.globalUntil <= now() &&
-          data.next[0] === row.id && (
+          next && (
             <Note tone="blue" icon={K.Repeat}>
               {t.nextNote}
             </Note>

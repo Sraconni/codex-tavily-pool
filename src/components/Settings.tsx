@@ -3,7 +3,7 @@ import type { Manager } from "@/hooks/useManager";
 import type { Preferences } from "@/hooks/usePreferences";
 import { api } from "@/lib/api";
 import { version } from "../../package.json";
-import { Button, Icon, PageHeader, Switch } from "./ui/core";
+import { Icon, PageHeader, Switch, Tip } from "./ui/core";
 import * as K from "./icons";
 
 const destinations = {
@@ -19,7 +19,7 @@ function AboutLink({ to, manager }: { to: keyof typeof destinations; manager: Ma
   const label = website ? t.website : "GitHub";
   return (
     <a
-      className="about-link"
+      className="settings-link"
       data-kubai-trigger=""
       href={url}
       aria-label={name + " · " + label}
@@ -32,7 +32,7 @@ function AboutLink({ to, manager }: { to: keyof typeof destinations; manager: Ma
         }
       }}
     >
-      <Icon icon={website ? K.Globe : K.GitBranch} size={16} trigger="parent" aria-hidden="true" />
+      <Icon icon={website ? K.Globe : K.GitBranch} size={15} trigger="parent" aria-hidden="true" />
       <span>{label}</span>
     </a>
   );
@@ -42,50 +42,39 @@ function ProjectSection({ project, manager }: { project: "app" | "icons"; manage
   const t = useLocale();
   const isApp = project === "app";
   const titleId = isApp ? "about-title" : "credits-title";
-  const license = t.license(isApp ? "GPL-3.0" : "MIT");
+  const document = isApp ? "gpl" : "thirdParty";
   return (
     <>
       <h2 className="subheading" id={titleId}>
         {isApp ? t.about : t.credits}
       </h2>
-      <section className="surface flush" aria-labelledby={titleId}>
-        <div className="setting-row">
-          <div>
+      <section aria-labelledby={titleId}>
+        <div className="setting-row project-row">
+          <div className="project-info">
             <strong>{destinations[project].name}</strong>
-            <p>
-              {isApp ? (
-                <>
-                  <button
-                    type="button"
-                    className="license-link"
-                    onClick={() => manager.open({ kind: "license", document: "gpl" })}
-                  >
-                    {license}
-                  </button>
-                  {` · ${version} · Windows x64`}
-                </>
-              ) : (
-                license
-              )}
-            </p>
+            {isApp ? (
+              <p>
+                {t.appVersion(version)} <span aria-hidden="true">·</span> Windows x64
+              </p>
+            ) : (
+              <p>{t.license("MIT")}</p>
+            )}
           </div>
           <div className="about-links">
             {!isApp && <AboutLink to="website" manager={manager} />}
             <AboutLink to={project} manager={manager} />
           </div>
         </div>
-        {!isApp && (
-          <button
-            type="button"
-            className="license-row"
-            data-kubai-trigger=""
-            onClick={() => manager.open({ kind: "license", document: "thirdParty" })}
-          >
-            <Icon icon={K.BookOpenText} size={16} trigger="parent" aria-hidden="true" />
-            {t.thirdPartyLicenses}
-            <Icon icon={K.ChevronRight} className="ml-auto" size={15} trigger="parent" aria-hidden="true" />
-          </button>
-        )}
+        <button
+          type="button"
+          className="license-row"
+          data-kubai-trigger=""
+          onClick={() => manager.open({ kind: "license", document })}
+        >
+          <Icon icon={isApp ? K.FileText : K.BookOpenText} size={15} trigger="parent" aria-hidden="true" />
+          {isApp ? t.license("GPL-3.0") : t.thirdPartyLicenses}
+          <Icon icon={K.ChevronRight} className="ml-auto" size={15} trigger="parent" aria-hidden="true" />
+        </button>
       </section>
     </>
   );
@@ -96,14 +85,13 @@ export function Settings({ manager: m, prefs }: { manager: Manager; prefs: Prefe
   return (
     <div className="secondary-page settings">
       <PageHeader title={t.settings} />
-      <h2 className="subheading">{t.appearance}</h2>
-      <div className="surface flush">
+      <h2 className="subheading" id="appearance-title">
+        {t.appearance}
+      </h2>
+      <section className="appearance" aria-labelledby="appearance-title">
         <div className="setting-row">
-          <div>
-            <strong>{t.language}</strong>
-            <p>{t.languageHelp}</p>
-          </div>
-          <div className="theme-options language-options" role="group" aria-label={t.language}>
+          <span>{t.language}</span>
+          <div className="theme-options" role="group" aria-label={t.language}>
             {(
               [
                 ["zh-CN", "简体中文"],
@@ -122,10 +110,7 @@ export function Settings({ manager: m, prefs }: { manager: Manager; prefs: Prefe
           </div>
         </div>
         <div className="setting-row">
-          <div>
-            <strong>{t.theme}</strong>
-            <p>{t.themeHelp}</p>
-          </div>
+          <span>{t.theme}</span>
           <div className="theme-options" role="group" aria-label={t.theme}>
             {(
               [
@@ -139,7 +124,7 @@ export function Settings({ manager: m, prefs }: { manager: Manager; prefs: Prefe
                 aria-pressed={prefs.theme === key}
                 onClick={() => prefs.update({ theme: key })}
               >
-                <Icon icon={icon} size={15} />
+                <Icon icon={icon} size={14} aria-hidden="true" />
                 {label}
               </button>
             ))}
@@ -147,37 +132,50 @@ export function Settings({ manager: m, prefs }: { manager: Manager; prefs: Prefe
         </div>
         <div className="setting-row">
           <div>
-            <strong>{t.motion}</strong>
-            <p>{prefs.reduce ? t.reduced : t.motionHelp}</p>
+            <label htmlFor="settings-motion">{t.motion}</label>
+            {prefs.reduce && <p id="motion-reduced">{t.reduced}</p>}
           </div>
           <Switch
+            id="settings-motion"
             checked={prefs.animate}
             disabled={prefs.reduce}
             onCheckedChange={(motion) => prefs.update({ motion })}
-            aria-label={t.motion}
+            aria-describedby={prefs.reduce ? "motion-reduced" : undefined}
           />
         </div>
-      </div>
-      <h2 className="subheading">{t.localData}</h2>
-      <div className="surface flush">
+      </section>
+      <h2 className="subheading" id="local-data-title">
+        {t.localData}
+      </h2>
+      <section aria-labelledby="local-data-title">
         <div className="setting-row">
           <div>
             <strong>{t.vaultTitle}</strong>
-            <p>{t.vaultHelp}</p>
             <p className="selectable">{m.profile?.data}</p>
           </div>
-          <Icon icon={K.ShieldCheck} className="green" size={21} />
+          <Tip text={t.vaultHelp}>
+            <span className="vault-status green" tabIndex={0} data-kubai-trigger="">
+              <Icon icon={K.ShieldCheck} size={15} trigger="parent" aria-hidden="true" />
+              {t.vaultEncrypted}
+            </span>
+          </Tip>
         </div>
         <div className="setting-row">
           <div>
             <strong>{t.codexSettings}</strong>
             <p className="selectable">{m.info?.codex || t.checkSettings}</p>
           </div>
-          <Button variant="outline" size="sm" onClick={() => m.setPage("mcp")}>
-            {t.manageMcp} <Icon icon={K.ChevronRight} size={14} />
-          </Button>
+          <button
+            type="button"
+            className="settings-link"
+            data-kubai-trigger=""
+            onClick={() => m.setPage("mcp")}
+          >
+            {t.manageMcp}
+            <Icon icon={K.ChevronRight} size={15} trigger="parent" aria-hidden="true" />
+          </button>
         </div>
-      </div>
+      </section>
       <ProjectSection project="app" manager={m} />
       <ProjectSection project="icons" manager={m} />
     </div>

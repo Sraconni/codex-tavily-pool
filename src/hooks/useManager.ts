@@ -29,7 +29,7 @@ export type ConfirmSetup = {
 export type DialogState =
   | { kind: "add" | "help" }
   | { kind: "license"; document: "gpl" | "thirdParty" }
-  | { kind: "edit" | "delete" | "last"; key: KeyRow }
+  | { kind: "edit" | "delete" | "last" | "usage"; key: KeyRow }
   | { kind: "import"; preview: ImportPreview }
   | ConfirmSetup;
 type Progress = { id: string; done: number; total: number; wait: number; stopping: boolean };

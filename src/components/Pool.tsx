@@ -13,10 +13,10 @@ import {
   mcpState,
   nextLabel,
   quota,
-  totals,
   type Filter,
 } from "@/lib/pool";
 import {
+  ActionMenu,
   Avatar,
   Button,
   Flag,
@@ -29,7 +29,7 @@ import {
   type IconType,
 } from "./ui/core";
 import * as K from "./icons";
-import { Detail, keyTone, Mask } from "./Detail";
+import { Detail, Mask } from "./Detail";
 
 export function Loading({ text }: { text: string }) {
   return (
@@ -68,7 +68,7 @@ function Welcome({ manager: m }: { manager: Manager }) {
     page: "skills" | "mcp",
   ) => (
     <button type="button" className="start-step" onClick={() => m.setPage(page)} data-kubai-trigger="">
-      <Avatar icon={done ? K.CircleCheck : icon} tone={done ? "green" : "blue"} />
+      <Avatar icon={done ? K.CircleCheck : icon} tone={done ? "green" : "muted"} />
       <span className="flex-1 text-left">
         <strong>{label}</strong>
         <small>{body}</small>
@@ -80,7 +80,7 @@ function Welcome({ manager: m }: { manager: Manager }) {
   return (
     <section className="pool-pane no-keys">
       <div className="pool-inner">
-        <PageHeader title={t.pool} count={0}>
+        <PageHeader title={t.pool}>
           <IconButton
             icon={K.RotateCw}
             spin={m.refreshing}
@@ -116,34 +116,20 @@ function Welcome({ manager: m }: { manager: Manager }) {
   );
 }
 
-export function Summary({ data }: { data: Snapshot }) {
+function Summary({ data }: { data: Snapshot }) {
   const t = useLocale();
   const count = data.keys.filter((k) => k.enabled).length;
   const next = nextLabel(data, 0, t);
   return (
-    <div className="summary">
+    <div className="summary" aria-live="polite">
       <div>
-        <span>
-          <Icon icon={K.KeyRound} size={16} />
-          {t.enabled}
-        </span>
         <strong>
-          {count}
-          <small> / {data.keys.length}</small>
+          {count} / {data.keys.length}
         </strong>
+        <span>{t.enabledCount}</span>
       </div>
       <div>
-        <span>
-          <Icon icon={K.ChartLine} size={16} />
-          {t.totalCalls}
-        </span>
-        <strong>{data.statsOnline ? t.number(sum(totals(data.keys))) : "—"}</strong>
-      </div>
-      <div>
-        <span>
-          <Icon icon={K.Repeat} size={16} />
-          {t.nextSearch}
-        </span>
+        <span>{t.nextSearch}</span>
         <Tip text={next}>
           <strong className="next-text truncate">{next}</strong>
         </Tip>
@@ -214,11 +200,11 @@ function Filters({
   return (
     <div className="toolbar">
       <label className="search-field">
-        <Icon icon={K.Search} size={16} trigger="none" />
         <input
           ref={searchRef}
           type="text"
           aria-label={t.searchHint}
+          aria-keyshortcuts="Control+f"
           placeholder={t.searchHint}
           value={query}
           autoComplete="off"
@@ -237,7 +223,7 @@ function Filters({
             }
           }}
         />
-        {query ? (
+        {query && (
           <button
             aria-label={t.clearSearch}
             type="button"
@@ -248,8 +234,6 @@ function Filters({
           >
             <Icon icon={K.X} size={15} />
           </button>
-        ) : (
-          <kbd>Ctrl F</kbd>
         )}
       </label>
       <Select.Root value={filter} onValueChange={(v) => setFilter(v as Filter)}>
@@ -313,42 +297,33 @@ function QuotaCell({ row }: { row: KeyRow }) {
 function RowActions({ row, manager: m, onShow }: { row: KeyRow; manager: Manager; onShow: () => void }) {
   const t = useLocale();
   return (
-    <DropdownMenu.Root>
-      <DropdownMenu.Trigger asChild>
-        <Button variant="ghost" size="icon-sm" aria-label={t.moreFor(row.name)}>
-          <Icon icon={K.MoreHorizontal} />
-        </Button>
-      </DropdownMenu.Trigger>
-      <DropdownMenu.Portal>
-        <DropdownMenu.Content className="menu" align="end" sideOffset={3} collisionPadding={8}>
-          <DropdownMenu.Item className="menu-item" onSelect={onShow}>
-            <Icon icon={K.PanelRight} />
-            {t.details}
-          </DropdownMenu.Item>
-          <DropdownMenu.Item className="menu-item" disabled={m.working} onSelect={() => void m.check(row)}>
-            <Icon icon={K.Activity} />
-            {t.checkKey}
-          </DropdownMenu.Item>
-          <DropdownMenu.Item
-            className="menu-item"
-            disabled={m.working}
-            onSelect={() => m.open({ kind: "edit", key: row })}
-          >
-            <Icon icon={K.Pencil} />
-            {t.editKey}
-          </DropdownMenu.Item>
-          <DropdownMenu.Separator className="menu-rule" />
-          <DropdownMenu.Item
-            className="menu-item danger"
-            disabled={m.working}
-            onSelect={() => m.open({ kind: "delete", key: row })}
-          >
-            <Icon icon={K.Trash} />
-            {t.deleteKey}
-          </DropdownMenu.Item>
-        </DropdownMenu.Content>
-      </DropdownMenu.Portal>
-    </DropdownMenu.Root>
+    <ActionMenu label={t.moreFor(row.name)}>
+      <DropdownMenu.Item className="menu-item" onSelect={onShow}>
+        <Icon icon={K.PanelRight} />
+        {t.details}
+      </DropdownMenu.Item>
+      <DropdownMenu.Item className="menu-item" disabled={m.working} onSelect={() => void m.check(row)}>
+        <Icon icon={K.Activity} />
+        {t.checkKey}
+      </DropdownMenu.Item>
+      <DropdownMenu.Item
+        className="menu-item"
+        disabled={m.working}
+        onSelect={() => m.open({ kind: "edit", key: row })}
+      >
+        <Icon icon={K.Pencil} />
+        {t.editKey}
+      </DropdownMenu.Item>
+      <DropdownMenu.Separator className="menu-rule" />
+      <DropdownMenu.Item
+        className="menu-item danger"
+        disabled={m.working}
+        onSelect={() => m.open({ kind: "delete", key: row })}
+      >
+        <Icon icon={K.Trash} />
+        {t.deleteKey}
+      </DropdownMenu.Item>
+    </ActionMenu>
   );
 }
 
@@ -402,17 +377,17 @@ function KeyTable({
                   data-kubai-trigger=""
                   aria-pressed={selected === row.id}
                   aria-label={t.keyLabel(row.name, row.suffix)}
+                  aria-description={next ? t.nextNote : undefined}
                   onClick={() => select(row.id)}
                 >
-                  <Avatar icon={K.KeyRound} tone={row.enabled ? keyTone(row.id) : "muted"} />
+                  <Avatar icon={K.KeyRound} tone={next ? "blue" : "muted"} />
                   <span className="min-w-0">
-                    <span className="key-label">
+                    <span className={cn("key-label", next && "blue")}>
                       <Tip text={row.name}>
                         <strong className="truncate">{row.name}</strong>
                       </Tip>
-                      {next && <small className="next-chip">{t.next}</small>}
                     </span>
-                    <Mask row={row} />
+                    <Mask row={row} compact />
                   </span>
                 </button>
               </td>
@@ -536,10 +511,7 @@ export function Pool({ manager: mng }: { manager: Manager }) {
     <div className={cn("pool-layout", current && "has-detail")}>
       <section className="pool-pane">
         <div className="pool-inner">
-          <PageHeader
-            title={t.pool}
-            count={rows.length === data.keys.length ? rows.length : `${rows.length} / ${data.keys.length}`}
-          >
+          <PageHeader title={t.pool}>
             <Tools manager={mng} data={data} />
           </PageHeader>
           <Summary data={data} />
