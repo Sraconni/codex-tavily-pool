@@ -11,7 +11,7 @@ mod vault;
 
 use commands::Native;
 use std::{env, path::PathBuf, ptr::null, sync::atomic::Ordering};
-use tauri::{Emitter, Manager, WindowEvent};
+use tauri::{Emitter, Manager, WebviewWindowBuilder, WindowEvent};
 use windows_sys::Win32::{
     Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE},
     System::Threading::CreateMutexW,
@@ -74,16 +74,26 @@ fn fit_window(win: &tauri::WebviewWindow) -> tauri::Result<()> {
     Ok(())
 }
 
+fn open_store(app: &tauri::App, isolated: bool) -> storage::Result<storage::Store> {
+    let dir = if isolated {
+        env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .map(|p| {
+                p.join("codex-tavily-pool-sandbox")
+                    .join(&app.config().identifier)
+            })
+    } else {
+        app.path().app_local_data_dir().ok()
+    }
+    .ok_or("无法确定本地应用数据目录。\nCouldn’t find the local application data folder.")?;
+    let store = storage::Store::new(dir);
+    runtime::migrate(&store, isolated)?;
+    Ok(store)
+}
+
 fn main() {
     let isolated = cfg!(debug_assertions) || env::args_os().any(|v| v == "--isolated");
-    let local = env::var_os("LOCALAPPDATA").map(PathBuf::from);
-    let Some(mut root) = local.filter(|v| v.is_absolute()) else {
-        rfd::MessageDialog::new()
-            .set_title("codex-tavily-pool")
-            .set_description("无法确定当前用户的本地应用数据目录。\nCouldn’t find the local application data folder for this user.")
-            .show();
-        return;
-    };
     let Some(_instance) = instance(isolated) else {
         rfd::MessageDialog::new()
             .set_title("codex-tavily-pool")
@@ -91,17 +101,27 @@ fn main() {
             .show();
         return;
     };
-    if isolated {
-        root.push("codex-tavily-pool-sandbox");
-    }
-    let native = Native::new(storage::Store::new(root.join("TavilyCodex")), isolated);
     tauri::Builder::default()
-        .manage(native)
-        .setup(|app| {
-            if let Some(win) = app.get_webview_window("main") {
-                // A disconnected monitor during startup should not prevent opening.
-                let _ = fit_window(&win);
-            }
+        .setup(move |app| {
+            // No renderer, commands or WebView writes until migration has finished.
+            let store = match open_store(app, isolated) {
+                Ok(store) => store,
+                Err(error) => {
+                    rfd::MessageDialog::new()
+                        .set_title("codex-tavily-pool")
+                        .set_description(error)
+                        .show();
+                    app.handle().exit(1);
+                    return Ok(());
+                }
+            };
+            let dir = store.app_dir().to_owned();
+            app.manage(Native::new(store, isolated));
+            let win = WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
+                .data_directory(dir)
+                .build()?;
+            // A disconnected monitor during startup should not prevent opening.
+            let _ = fit_window(&win);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

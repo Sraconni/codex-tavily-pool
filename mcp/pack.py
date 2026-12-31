@@ -29,7 +29,7 @@ for key,value in digests.items():
             if out:
                 if out in inputs or ".." in out or "\\" in out or ":" in out or out.startswith("/"):raise ValueError(out)
                 inputs[out]=z.read(name)
-for name in ("server.py","manage.py","github.py","market.py"):inputs[name]=(base/"mcp"/name).read_bytes()
+for name in ("server.py","manage.py","migration.py","github.py","market.py"):inputs[name]=(base/"mcp"/name).read_bytes()
 if sum(n.endswith('/SKILL.md') for n in inputs)!=6:raise ValueError("Missing skills")
 for name in ('python.exe','LICENSE.txt','tomlkit-LICENSE.txt','Tavily-Skills-LICENSE.txt','python313._pth'):
     if name not in inputs:raise ValueError(name)

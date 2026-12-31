@@ -13,6 +13,7 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "codex-tavily-pool",
         "width": 1100,
         "height": 740,

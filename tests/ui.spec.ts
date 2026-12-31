@@ -90,7 +90,10 @@ async function open(page: Page, keys = seed, info = component) {
           invoke: async (cmd: string, payload: { change: Change; action: string }) => {
             if (cmd === "snapshot") return snapshot();
             if (cmd === "profile")
-              return { data: "C:\\Users\\Example\\AppData\\Local\\TavilyCodex", isolated: false };
+              return {
+                data: "C:\\Users\\Example\\AppData\\Local\\io.github.sraconni.codex-tavily-pool\\data",
+                isolated: false,
+              };
             if (cmd === "component") {
               if (payload.action === "check")
                 return {

@@ -13,7 +13,10 @@ $profileName = 'desktop-中文-' + [guid]::NewGuid().ToString('N')
 $profilePath = Join-Path $parent $profileName
 $directory = New-Item -ItemType Directory -Path $profilePath
 $sandbox = Join-Path $profilePath 'codex-tavily-pool-sandbox'
-$vault = Join-Path $sandbox 'TavilyCodex\pool.dpapi'
+$identifier = (Get-Content -LiteralPath (Join-Path $project 'src-tauri/tauri.conf.json') -Raw | ConvertFrom-Json).identifier
+$appDir = Join-Path $sandbox $identifier
+$data = Join-Path $appDir 'data'
+$vault = Join-Path $data 'pool.dpapi'
 $config = Join-Path $sandbox '.codex\config.toml'
 $pref = Join-Path $sandbox '.codex\AGENTS.md'
 $env:TMP = $profilePath
@@ -46,8 +49,9 @@ function Start-TestManager {
         Start-Sleep -Milliseconds 250
         $app.Refresh()
         if ($app.HasExited) { throw "Unexpected exit $($app.ExitCode)" }
-        if ($app.MainWindowHandle -ne [IntPtr]::Zero) {
-            $script:window = $ae::FromHandle($app.MainWindowHandle)
+        $handle = [TestPicker]::ManagerWindow($app.Id)
+        if ($handle -ne [IntPtr]::Zero) {
+            $script:window = $ae::FromHandle($handle)
             if ($window.Current.ProcessId -ne $app.Id) { throw 'Unexpected window owner' }
             return
         }
@@ -130,7 +134,7 @@ function Open-TestManager {
     Start-TestManager
     [void](Find-TestControl '隔离环境' 'Text' 0 30000)
     Invoke-TestButton '设置'
-    [void](Find-TestControl (Join-Path $sandbox 'TavilyCodex') 'Text')
+    [void](Find-TestControl $data 'Text')
     [void](Find-TestControl (Join-Path $sandbox '.codex') 'Text')
     Invoke-TestButton '密钥池'
 }
@@ -144,6 +148,8 @@ using System.Runtime.InteropServices;
 using System.Text;
 public static class TestPicker {
     delegate bool Visitor(IntPtr hwnd, IntPtr lParam);
+    [DllImport("user32")] static extern bool EnumWindows(Visitor cb, IntPtr val);
+    [DllImport("user32", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr hwnd, StringBuilder name, int count);
     [DllImport("user32")] static extern bool EnumChildWindows(IntPtr root, Visitor cb, IntPtr val);
     [DllImport("user32")] static extern int GetDlgCtrlID(IntPtr hwnd);
     [DllImport("user32", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd, StringBuilder name, int count);
@@ -159,6 +165,18 @@ public static class TestPicker {
         uint pid;
         GetWindowThreadProcessId(h,out pid);
         return pid==owner;
+    }
+    public static IntPtr ManagerWindow(int owner) {
+        IntPtr window=IntPtr.Zero;
+        EnumWindows((h,v)=>{
+            if (!Owned(h,owner)) return true;
+            var title=new StringBuilder(128);
+            GetWindowText(h,title,128);
+            if (title.ToString()!="codex-tavily-pool" || ClassName(h)=="#32770") return true;
+            window=h;
+            return false;
+        },IntPtr.Zero);
+        return window;
     }
     public static bool Select(IntPtr dialog, int owner, string file) {
         if (!Owned(dialog,owner) || ClassName(dialog)!="#32770") return false;
@@ -230,6 +248,19 @@ try {
     Toggle-TestSwitch '启用 文档查询'
     [void](Find-TestControl '未检测' '')
     'PASS duplicate refusal, replacement, last-key confirmation and reactivation'
+    Stop-TestManager
+    # Recreate a previous flat profile using only files from this isolated run.
+    $old = Join-Path $sandbox 'TavilyCodex'
+    $encrypted = (Get-FileHash -LiteralPath $vault).Hash
+    if ((Get-Item -LiteralPath $data).FullName -ne (Join-Path $profilePath "codex-tavily-pool-sandbox\$identifier\data")) { throw 'Unexpected test profile' }
+    New-Item -ItemType Directory -Path $old | Out-Null
+    foreach ($name in @('pool.dpapi','health.sqlite3','health.sqlite3-wal','health.sqlite3-shm')) {
+        $path = Join-Path $data $name
+        if (Test-Path -LiteralPath $path) { Move-Item -LiteralPath $path -Destination $old }
+    }
+    Open-TestManager
+    [void](Find-TestControl '文档查询，尾号 9CE1')
+    Assert-TestCondition ((Get-FileHash -LiteralPath $vault).Hash -eq $encrypted -and !(Test-Path -LiteralPath $old)) 'migrate the encrypted vault on startup, verify and remove the old profile'
     Invoke-TestButton 'Skills'
     Invoke-TestButton '离线安装*'
     Invoke-TestButton '确认安装'
@@ -241,6 +272,7 @@ try {
     Invoke-TestButton '安装并启用' 0
     [void](Find-TestControl '卸载本地 MCP')
     Assert-TestCondition (([IO.File]::ReadAllText($config)).Contains('tavily_local') -and ([IO.File]::ReadAllText($pref)).Contains('tavily_local')) 'local MCP registration with optional preference'
+    Assert-TestCondition (([IO.File]::ReadAllText($config)).Contains("$identifier/runtime/") -and !(Test-Path -LiteralPath $old)) 'MCP runs from the application runtime and does not recreate the old directory'
     Toggle-TestSwitch '优先使用 Tavily'
     Invoke-TestButton '移除偏好'
     [void](Find-TestControl '优先使用 Tavily' 'Button')

@@ -20,8 +20,10 @@ HERE = Path(__file__).resolve().parent
 _version_file = HERE / 'VERSION'
 VERSION = (_version_file.read_text(encoding='ascii').strip() if _version_file.is_file()
            else json.loads((HERE.parent / 'package.json').read_text(encoding='utf-8'))['version'])
-# Runtime lives in TavilyCodex/runtime/<content hash>.
-ROOT = HERE.parent.parent if HERE.parent.name == 'runtime' else HERE
+# The verified runtime and persistent data are siblings. Never write to the
+# WebView profile, or fall back to an older vault when the new one is empty.
+APP_DIR = HERE.parent.parent if HERE.parent.name == 'runtime' else HERE
+ROOT = APP_DIR / 'data'
 VAULT = ROOT / 'pool.dpapi'
 API = 'https://api.tavily.com'
 MAX_BYTES = 16 * 1024 * 1024
@@ -86,7 +88,7 @@ class Transport:
     def single_request(self,token,endpoint,body,timeout):
         if endpoint not in ('/search','/extract','/crawl','/map','/research','/usage') and not re.fullmatch(r'/research/[A-Za-z0-9_-]{1,180}',endpoint):
             raise ValueError('Unsupported endpoint')
-        headers={'Authorization':'Bearer '+token,'Accept':'application/json','Content-Type':'application/json','User-Agent':'TavilyCodex-local/'+VERSION}
+        headers={'Authorization':'Bearer '+token,'Accept':'application/json','Content-Type':'application/json','User-Agent':'codex-tavily-pool/'+VERSION}
         req=urllib.request.Request(API+endpoint,data=None if body is None else compact(body).encode('utf-8'),headers=headers)
         opener=urllib.request.build_opener(NoRedirect(),urllib.request.HTTPSHandler(context=self.context))
         try:

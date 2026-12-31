@@ -42,9 +42,9 @@ FILES = (
     "src-tauri/src/commands.rs", "src-tauri/src/health.rs", "src-tauri/src/main.rs",
     "src-tauri/src/runtime.rs", "src-tauri/src/storage.rs", "src-tauri/src/tests.rs",
     "src-tauri/src/usage.rs", "src-tauri/src/vault.rs",
-    "mcp/pack.py", "mcp/manage.py", "mcp/server.py", "mcp/github.py", "mcp/market.py",
+    "mcp/pack.py", "mcp/manage.py", "mcp/migration.py", "mcp/server.py", "mcp/github.py", "mcp/market.py",
     "vendor/python.zip", "vendor/tomlkit.whl", "vendor/skills.zip",
-    "tests/integration.py", "tests/fixture.py", "tests/lifecycle.py", "tests/test_router.py",
+    "tests/integration.py", "tests/fixture.py", "tests/lifecycle.py", "tests/relocation.py", "tests/test_router.py",
     "tests/pool.test.ts", "tests/i18n.test.ts", "tests/ui.spec.ts", "tests/desktop.ps1",
 )
 

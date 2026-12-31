@@ -8,13 +8,15 @@ from market import Issue
 
 HERE=Path(__file__).resolve().parent
 ROOT=server.ROOT
+RUNTIME=server.APP_DIR/'runtime'
+PREVIOUS=server.APP_DIR.parent/'TavilyCodex'
 CODEX=Path(os.environ.get('CODEX_HOME') or (Path.home()/'.codex'))
 CONFIG=CODEX/'config.toml'
 AGENTS=CODEX/'AGENTS.md'
 BACKUP=ROOT/'mcp-switch.dpapi'  # v1.1.0 only. Never replay the saved configuration.
 RECEIPT=ROOT/'mcp-install.dpapi'
-LEGACY=ROOT/'server.py'
-OLD_FILES=ROOT/'before-switch'
+LEGACY=PREVIOUS/'server.py'
+OLD_FILES=PREVIOUS/'before-switch'
 LEGACY_HASH='e38634939ac435b6e3f93b2387fe113950fca189fc74c34fe87a3b07532ed46a'
 V110='A45137E4F73C205497F8'
 # SHA-256 of sorted (relative UTF-8 path, NUL, binary SHA-256). Only these
@@ -24,6 +26,8 @@ RETIRED={
     'C57ACBEBE5E783AB013F':(21573881,'dd2426ede5c39b86a57c5e08e21d9cdcff4776f9f3a7f440e8a1c0abf6a9b690'),
     '3E8CAD058F14D28E9E8F':(21573998,'f2c8d220e590f93a0be02024d1139c79a215bafa0ce13425d8c3e6e50c09a3fb'),
     'B7D3D870018351879BE9':(21577377,'dc46df6299f12da9015b66a65316e82649909e7d0c8c7e182886280bcfed89f2'),
+    '795403C604C81597760C':(21578541,'a35aefc26e4c72e4d42ba2f3f5ad49e7d412f23b898dc0288b7fc2f7e63d6c43'),
+    '5AC03A1763531A89325E':(21577749,'2bd4aaf1e1a3f4084e754c41175914cd0e9236a74236a88c2c01d136c07f7e2a'),
 }
 SKILLS=CODEX/'skills'
 MARKET='openai-curated-remote'
@@ -121,7 +125,7 @@ def command(directory=HERE):
     return {'command':(directory/'python.exe').as_posix(),'args':['-I','-B','-u',(directory/'server.py').as_posix()],
             'enabled':True,'startup_timeout_sec':20,'tool_timeout_sec':310}
 
-def source(entry):
+def source(entry,runtime=RUNTIME):
     """Recognize the two launchers, including an explicitly disabled registration."""
     if entry is None:return None
     if not isinstance(entry,dict) or set(entry)-command().keys():return 'custom'
@@ -136,7 +140,7 @@ def source(entry):
     if path==LEGACY and Path(exe).name.lower() in ('python.exe','python'):
         return 'legacy'
     folder=path.parent
-    if (folder.parent==ROOT/'runtime' and path.name=='server.py' and Path(exe)==folder/'python.exe'
+    if (folder.parent==runtime and path.name=='server.py' and Path(exe)==folder/'python.exe'
         and re.fullmatch(r'[0-9A-F]{20}(?:-[1-5])?',folder.name)):
         return folder.name
     return 'custom'
@@ -369,20 +373,20 @@ def remove_skills():
             except OSError:pass
     return '已移除本工具安装的 Skills。请重新打开 Codex。'
 
-def installation(now,doc,agent):
+def installation(now,doc,agent,*,data=ROOT,runtime=RUNTIME):
     """Convert v1.1 metadata in memory. Never use the old server as an uninstall target."""
-    snapshot=read(BACKUP)
-    raw=read(RECEIPT)
+    snapshot=read(data/BACKUP.name)
+    raw=read(data/RECEIPT.name)
     entry=get(doc,['mcp_servers',LOCAL])
-    origin=source(entry)
+    origin=source(entry,runtime)
     legacy=origin=='legacy'
     need(not (snapshot is not None and raw is not None),'发现两份安装记录，请检查是否同时使用了其他版本的管理器。')
     if snapshot is not None:
         saved=state(snapshot)
         original=un64(saved['orig'])
         previous=cfg(original).unwrap()
-        legacy|=source(get(previous,['mcp_servers',LOCAL]))=='legacy'
-        expected=source(get(cfg(un64(saved['after'])).unwrap(),['mcp_servers',LOCAL]))
+        legacy|=source(get(previous,['mcp_servers',LOCAL]),runtime)=='legacy'
+        expected=source(get(cfg(un64(saved['after'])).unwrap(),['mcp_servers',LOCAL]),runtime)
         need(expected not in (None,'custom','legacy'),'旧安装记录未指向管理器内置服务，已停止。')
         record=dict(home=str(CODEX.resolve()),runtime=expected,had_config=original is not None,
                     had_agents=saved['had_agents'],addition=saved.get('addition'))
@@ -403,7 +407,7 @@ def legacy_files(legacy,doc):
     changes=[]
     if OLD_FILES.exists() or OLD_FILES.is_symlink() or OLD_FILES.is_junction():
         need(OLD_FILES.is_dir() and not OLD_FILES.is_symlink() and not OLD_FILES.is_junction()
-             and OLD_FILES.resolve()==ROOT.resolve()/'before-switch'
+             and OLD_FILES.resolve()==PREVIOUS.resolve()/'before-switch'
              and not CODEX.resolve().is_relative_to(OLD_FILES.resolve()),
              '旧备份目录指向其他位置，已停止迁移。')
         for name in ('config.toml','AGENTS.md'):
@@ -425,44 +429,56 @@ def apply_mcp(changes,legacy,doc):
         try:OLD_FILES.rmdir()  # Never recursively delete unrecognized files.
         except OSError:pass
 
-def unused_runtimes(explicit=True):
-    # Preserve references from every Codex setting, including disabled services.
-    # Automatic cleanup remains limited to v1.1 migration.
-    config=json.dumps(cfg(read(CONFIG)).unwrap(),default=str).upper()
+def known_runtimes(runtime,explicit=True):
     for base in (RETIRED if explicit else (V110,)):
         for suffix in ('','-1','-2','-3','-4','-5'):
-            path=ROOT/'runtime'/(base+suffix)
-            if path!=HERE and path.is_dir() and path.name not in config:
-                yield path
+            path=runtime/(base+suffix)
+            if path!=HERE and path.is_dir():yield path
 
-def retire_runtimes(explicit=False):
-    for path in unused_runtimes(explicit):
-        limit,expected=RETIRED[path.name.split('-')[0]]
-        files={}
-        dirs=[path]
-        total=0
-        for folder in dirs:
-            need(not folder.is_symlink() and not folder.is_junction() and folder.resolve()==folder,
-                 '旧缓存目录包含链接，已保留。')
-            for item in folder.iterdir():
-                need(not item.is_symlink() and not item.is_junction(),'旧缓存含链接，已保留。')
-                if item.is_dir():
-                    dirs.append(item)
-                    need(len(dirs)<80,'旧缓存含未知目录，已保留。')
-                else:
-                    total+=item.stat().st_size
-                    need(total<=limit and len(files)<70,'旧缓存含额外文件，已保留。')
-                    files[item.relative_to(path).as_posix()]=read(item)
-        digest=hashlib.sha256()
-        for name,data in sorted(files.items()):
-            digest.update(name.encode()+b'\0'+hashlib.sha256(data).digest())
-        need(digest.hexdigest()==expected,'旧缓存与发布版不一致，已保留。')
-        parents={p for name in files for p in (path/name).parents}
-        need(all(folder in parents for folder in dirs),'旧缓存中含有额外的目录，已保留。')
-        need(path in unused_runtimes(explicit),'旧运行环境已被使用，请刷新状态。')
-        # Try the executable first. A running Codex process may still have it open.
-        commit([(path/k,files[k],None) for k in sorted(files,key=lambda k:k!='python.exe')])
-        for folder in reversed(dirs):folder.rmdir()
+def unused_runtimes(explicit=True,runtime=RUNTIME):
+    # Preserve references from every Codex setting, including disabled services.
+    config=json.dumps(cfg(read(CONFIG)).unwrap(),default=str).upper()
+    for path in known_runtimes(runtime,explicit):
+        if path.name not in config:yield path
+
+def verified_runtime(path,previous=None):
+    limit,expected=RETIRED[path.name.split('-')[0]]
+    files={}
+    dirs=[path]
+    total=0
+    for folder in dirs:
+        need(not folder.is_symlink() and not folder.is_junction() and folder.resolve()==folder,
+             '旧缓存目录包含链接，已保留。')
+        for item in folder.iterdir():
+            need(not item.is_symlink() and not item.is_junction(),'旧缓存含链接，已保留。')
+            if item.is_dir():
+                dirs.append(item)
+                need(len(dirs)<80,'旧缓存含未知目录，已保留。')
+            else:
+                total+=item.stat().st_size
+                need(total<=limit and len(files)<128,'旧缓存含额外文件，已保留。')
+                files[item.relative_to(path).as_posix()]=read(item)
+    # After an interrupted cleanup, fill in only the hashes of missing files.
+    # Existing bytes always take precedence and the full pinned digest must match.
+    hashes=(previous or {}) | {name:hashlib.sha256(data).hexdigest() for name,data in files.items()}
+    digest=hashlib.sha256()
+    for name,checksum in sorted(hashes.items()):
+        digest.update(name.encode()+b'\0'+bytes.fromhex(checksum))
+    need(digest.hexdigest()==expected,'旧缓存与发布版不一致，已保留。')
+    parents={p for name in hashes for p in (path/name).parents}
+    need(all(folder in parents for folder in dirs),'旧缓存中含有额外的目录，已保留。')
+    return files,dirs,hashes
+
+def retire_runtime(path,explicit,runtime,previous=None):
+    files,dirs,_=verified_runtime(path,previous)
+    need(path in unused_runtimes(explicit,runtime),'旧运行环境已被使用，请刷新状态。')
+    # Try the executable first. A running Codex process may still have it open.
+    commit([(path/k,files[k],None) for k in sorted(files,key=lambda k:k!='python.exe')])
+    for folder in reversed(dirs):folder.rmdir()
+
+def retire_runtimes(explicit=False,runtime=RUNTIME):
+    for path in unused_runtimes(explicit,runtime):
+        retire_runtime(path,explicit,runtime)
 
 def install(prefer):
     now=read(CONFIG)

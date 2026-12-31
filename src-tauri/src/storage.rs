@@ -125,17 +125,31 @@ pub struct Store {
 }
 
 impl Store {
-    pub fn new(root: PathBuf) -> Self {
-        Self { root }
+    pub fn new(app_dir: PathBuf) -> Self {
+        Self {
+            root: app_dir.join("data"),
+        }
+    }
+
+    pub fn app_dir(&self) -> &Path {
+        self.root
+            .parent()
+            .expect("a store has an application directory")
+    }
+
+    pub fn previous(&self) -> Result<PathBuf> {
+        Ok(self.app_dir().parent().ok_or(DENIED)?.join("TavilyCodex"))
     }
 
     pub fn ensure(&self) -> Result<()> {
+        regular(self.app_dir())?;
         regular(&self.root)?;
         fs::create_dir_all(&self.root).map_err(|_| DENIED)?;
         regular(&self.root)
     }
 
     pub fn get(&self, name: &str) -> Result<Option<Vec<u8>>> {
+        regular(self.app_dir())?;
         regular(&self.root)?;
         read(&self.root.join(name))
     }

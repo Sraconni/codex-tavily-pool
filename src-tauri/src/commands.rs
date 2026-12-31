@@ -180,7 +180,7 @@ pub async fn choose_import(
     if app.isolated {
         // Isolated runs shouldn't enumerate the actual user's last-used folder.
         app.store.ensure()?;
-        dialog = dialog.set_directory(app.store.root.parent().ok_or(FAILED)?);
+        dialog = dialog.set_directory(app.store.app_dir().parent().ok_or(FAILED)?);
     }
     let file = dialog.pick_file().await;
     let Some(file) = file else { return Ok(None) };

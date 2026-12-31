@@ -4,7 +4,7 @@ from pathlib import Path
 import manage as m, market, github, server
 
 home=Path(os.environ['CODEX_HOME']).parent
-assert home.name.startswith('integration-') and m.ROOT.parent==home and m.CODEX==home/'.codex'
+assert home.name.startswith('integration-') and m.ROOT==server.APP_DIR/'data' and server.APP_DIR.parent==Path(os.environ['LOCALAPPDATA']) and m.CODEX==home/'.codex'
 assert m.CONFIG.parent.parent==home and m.CACHE.is_relative_to(home)
 requests=[]
 def fake_remove(exe):

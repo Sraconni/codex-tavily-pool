@@ -12,7 +12,7 @@ use std::{fs, os::windows::process::CommandExt, process::Command};
 
 fn isolated() -> (tempfile::TempDir, Store) {
     let tmp = tempfile::tempdir().unwrap();
-    let store = Store::new(tmp.path().join("TavilyCodex"));
+    let store = Store::new(tmp.path().join("test-app"));
     store.ensure().unwrap();
     (tmp, store)
 }
@@ -68,6 +68,64 @@ fn seed(store: &Store) {
     tx.execute("INSERT INTO turns VALUES(?,'research',2)", [&id])
         .unwrap();
     tx.commit().unwrap();
+}
+
+#[test]
+fn relocate_the_flat_profile_before_first_snapshot() {
+    let (tmp, store) = isolated();
+    let previous = tmp.path().join("TavilyCodex");
+    let old = Store {
+        root: previous.clone(),
+    };
+    old.ensure().unwrap();
+    seed(&old);
+    let s = old.snapshot().unwrap();
+    let s = old
+        .change(&s.revision, toggle(&s.keys[0].id, false))
+        .unwrap();
+    let mut cache = Cache::default();
+    cache.hold_until = now() + 180;
+    cache.save(&old).unwrap();
+    let view = store.app_dir().join("EBWebView");
+    fs::create_dir(&view).unwrap();
+    fs::write(view.join("Preferences"), b"preserve").unwrap();
+    let vault = old.get(VAULT).unwrap();
+    let usage = old.get("manager-usage.dpapi").unwrap();
+    runtime::migrate(&store, true).unwrap();
+    assert!(!previous.exists());
+    assert_eq!(store.root, tmp.path().join("test-app/data"));
+    assert!(store.app_dir().join("runtime").is_dir());
+    assert!(!store.root.join("runtime").exists());
+    assert!(!tmp.path().join(".codex/config.toml").exists());
+    assert_eq!(fs::read(view.join("Preferences")).unwrap(), b"preserve");
+    assert_eq!(store.get(VAULT).unwrap(), vault);
+    assert_eq!(store.get("manager-usage.dpapi").unwrap(), usage);
+    let migrated = store.snapshot().unwrap();
+    assert_eq!(migrated.next, s.next);
+    assert!(migrated.stats_online && !migrated.cache_warning);
+    assert!(!migrated.keys[0].enabled);
+    assert_eq!(migrated.keys[0].calls, s.keys[0].calls);
+    assert_eq!(migrated.keys[1].calls, s.keys[1].calls);
+    store.change(&migrated.revision, add(4)).unwrap();
+    runtime::migrate(&store, true).unwrap();
+    assert_eq!(store.snapshot().unwrap().keys.len(), 4);
+    assert!(!previous.exists());
+}
+
+#[test]
+fn reject_unreadable_or_incompatible_legacy_data_before_moving_anything() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::new(temp.path().join("test-app"));
+    let old = store.previous().unwrap();
+    fs::create_dir(&old).unwrap();
+    for name in [VAULT, "manager-usage.dpapi"] {
+        let bytes = storage::seal(&json!({"unexpected":true})).unwrap();
+        fs::write(old.join(name), &bytes).unwrap();
+        assert!(runtime::migrate(&store, true).is_err());
+        assert_eq!(fs::read(old.join(name)).unwrap(), bytes);
+        assert!(!store.root.exists());
+        fs::remove_file(old.join(name)).unwrap();
+    }
 }
 
 #[test]

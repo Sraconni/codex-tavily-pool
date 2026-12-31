@@ -1,12 +1,12 @@
 """Exercise the bundled setup module in the isolated integration profile."""
-import hashlib, json, os, subprocess, sys, zipfile
+import hashlib, os, zipfile
 from pathlib import Path
 import manage as m, server
 
 home=Path(os.environ['CODEX_HOME']).parent
-assert home.name.startswith('integration-') and m.ROOT.parent==home and m.CODEX==home/'.codex'
+assert home.name.startswith('integration-') and m.ROOT==server.APP_DIR/'data' and server.APP_DIR.parent==Path(os.environ['LOCALAPPDATA']) and m.CODEX==home/'.codex'
 tests=Path(__file__).resolve().parent
-assert tests.parent/'build'/'tests'==home.parent and m.HERE.is_relative_to(m.ROOT/'runtime')
+assert tests.parent/'build'/'tests'==home.parent and m.HERE.is_relative_to(m.RUNTIME)
 assert not any(p.exists() for p in (m.BACKUP,m.RECEIPT,m.LEGACY,m.OLD_FILES))
 def passed(name):print('PASS',name,flush=True)
 def rejected(action):
@@ -24,10 +24,11 @@ def service_config(entry):
 
 debug=b'# inert stand-in for the original one-off setup\n'
 m.LEGACY_HASH=hashlib.sha256(debug).hexdigest()
-legacy=m.command(m.ROOT)
+legacy=m.command(m.PREVIOUS)
 original=service_config(legacy)
 history=[m.OLD_FILES/'config.toml',m.OLD_FILES/'AGENTS.md']
 def seed():
+    m.PREVIOUS.mkdir(exist_ok=True)
     m.CONFIG.write_bytes(original)
     m.AGENTS.write_bytes(b'# user preferences\n')
     m.LEGACY.write_bytes(debug)
@@ -35,7 +36,7 @@ def seed():
     for p in history:p.write_bytes(b'old '+p.name.encode())
 def seed_v110():
     seed()
-    old_runtime=m.ROOT/'runtime'/m.V110
+    old_runtime=m.RUNTIME/m.V110
     after=service_config(m.command(old_runtime))
     addition=('\n\n'+m.PREF).encode()
     m.AGENTS.write_bytes(m.AGENTS.read_bytes()+addition)
@@ -132,7 +133,7 @@ m.main('install-prefer')
 good=m.CONFIG.read_bytes()
 for entry in (dict(m.command(),command='another.exe'),dict(m.command(),env={'USER_RULE':'keep'}),
               dict(m.command(),args=['-c','exit()',m.command()['args'][-1]]),
-              m.command(m.ROOT/'runtime'/('F'*20))):
+              m.command(m.RUNTIME/('F'*20))):
     changed=service_config(entry)
     m.CONFIG.write_bytes(changed)
     rejected('install')
@@ -169,13 +170,11 @@ passed('preserve scripts referenced by another entry, support uninstall when dis
 archive=tests/'fixtures'/'v110-fixture.zip'
 if archive.exists():
     assert hashlib.sha256(archive.read_bytes()).hexdigest().upper()=='A45137E4F73C205497F87D35423CECE4B7DA615AE61BD9C54CE8BA2719F0B19F'
-    previous=m.ROOT/'runtime'/m.V110
+    previous=m.RUNTIME/m.V110
     assert not previous.exists()
     with zipfile.ZipFile(archive) as z:z.extractall(previous)
-    seed()
-    reply=subprocess.run([str(previous/'python.exe'),'-I','-B','manage.py','install-prefer'],
-                         cwd=previous,capture_output=True,check=True,timeout=20)
-    assert json.loads(reply.stdout)['current'] and m.BACKUP.exists()
+    # Exercise runtime cleanup independently of the AppData relocation tests.
+    seed_v110()
     assert m.main('inspect')['migrate'] and not m.main('inspect')['stale']
     with (previous/'python.exe').open('rb') as locked:
         result=m.main('install')
@@ -204,12 +203,14 @@ for label,expected in (
     if not archive.exists():continue
     digest=hashlib.sha256(archive.read_bytes()).hexdigest().upper()
     assert digest==expected
-    previous=m.ROOT/'runtime'/digest[:20]
+    previous=m.RUNTIME/digest[:20]
     assert not previous.exists()
     with zipfile.ZipFile(archive) as z:z.extractall(previous)
-    reply=subprocess.run([str(previous/'python.exe'),'-I','-B','manage.py','install-prefer'],
-                         cwd=previous,capture_output=True,check=True,timeout=20)
-    assert json.loads(reply.stdout)['current'] and m.RECEIPT.is_file()
+    m.main('install-prefer')
+    record=m.state(m.RECEIPT.read_bytes())
+    record['runtime']=previous.name
+    m.RECEIPT.write_bytes(m.encrypt(record))
+    m.CONFIG.write_bytes(service_config(m.command(previous)))
     pref=m.AGENTS.read_bytes()
     current=m.main('inspect')
     assert current['managed'] and not current['current'] and not current['custom']

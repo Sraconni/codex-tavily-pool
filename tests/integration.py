@@ -9,7 +9,10 @@ build.mkdir(parents=True,exist_ok=True)
 profile=tempfile.TemporaryDirectory(prefix='integration-',suffix=' 中文',dir=build)
 home=Path(profile.name)
 codex=home/'.codex'
-root=home/'TavilyCodex'
+local=home/'AppData'/'Local'
+identifier=json.loads((tests.parent/'src-tauri/tauri.conf.json').read_text(encoding='utf-8'))['identifier']
+root=local/identifier
+previous=local/'TavilyCodex'
 config=codex/'config.toml'
 prefs=codex/'AGENTS.md'
 env={k:v for k,v in os.environ.items() if k.upper() in
@@ -91,6 +94,9 @@ def test():
     assert not call('test')['active']
     passed('versioned runtime handshake without keys or Codex configuration')
     if '--smoke' in sys.argv:return
+    subprocess.run([str(runtime/'python.exe'),'-I','-B',str(tests/'relocation.py')],
+                   env=env,cwd=home,check=True,timeout=150)
+    if '--relocation' in sys.argv:return
     online='--download' in sys.argv
     a=call('github' if online else 'offline')
     assert a['manual']==6 and a['owned'] and not config.exists()
@@ -135,7 +141,7 @@ def test():
     for d in (python.parent/'skills').iterdir():
         p=cache/'skills/core'/d.name/'SKILL.md';p.parent.mkdir(parents=True);p.write_bytes((d/'SKILL.md').read_bytes())
     old=('# unrelated settings\nmodel = "demo"\n[plugins."'+market+'"]\nenabled = true # keep comment\n'
-         '[mcp_servers.tavily_local]\ncommand = "python"\nargs = ["-I", "-B", "-u", '+json.dumps((root/'server.py').as_posix())+']\n'
+         '[mcp_servers.tavily_local]\ncommand = "python"\nargs = ["-I", "-B", "-u", '+json.dumps((previous/'server.py').as_posix())+']\n'
          '[mcp_servers.other]\ncommand = "other"\n').encode()
     config.write_bytes(old);prefs.write_bytes(b'keep this line\n')
     assert call('inspect')['market']

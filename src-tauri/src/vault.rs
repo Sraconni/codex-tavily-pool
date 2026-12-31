@@ -367,7 +367,7 @@ impl Store {
             global_reason: health.global_reason,
             wait_until: cache.wait_until(),
             cache_warning,
-            legacy: self.root.join("server.py").is_file()
+            legacy: self.previous()?.join("server.py").is_file()
                 && !self.root.join("mcp-install.dpapi").exists()
                 && !self.root.join("mcp-switch.dpapi").exists(),
         })
