@@ -287,7 +287,10 @@ try {
     $version = (Get-Content -LiteralPath (Join-Path $project 'package.json') -Raw | ConvertFrom-Json).version
     Assert-TestCondition ($binary.VersionInfo.ProductVersion -eq $version) 'Windows product version matches package'
     Assert-TestCondition ($version -cmatch '^[0-9]+\.[0-9]+\.[0-9]+$') 'App version uses three numeric components'
-    [void](Find-TestControl "GPL-3.0 协议 · $version · Windows x64" 'Text')
+    [void](Find-TestControl "*$version · Windows x64" 'Text')
+    Invoke-TestButton 'GPL-3.0 协议'
+    [void](Find-TestControl '*GNU GENERAL PUBLIC LICENSE*' 'Text')
+    Invoke-TestButton '关闭对话框'
     [void](Find-TestControl '使用帮助' 'Button')
     [void](Find-TestControl 'codex-tavily-pool · GitHub' 'Hyperlink')
     [void](Find-TestControl '致谢' 'Text')
@@ -295,7 +298,10 @@ try {
     [void](Find-TestControl 'Kubai Icons · 官方网站' 'Hyperlink')
     [void](Find-TestControl 'Kubai Icons' 'Text')
     [void](Find-TestControl 'MIT 协议' 'Text')
-    'PASS About and Credits, MIT license and three independent project links'
+    Invoke-TestButton '第三方开源许可'
+    [void](Find-TestControl '*WebView2LoaderStatic.lib*' 'Text')
+    Invoke-TestButton '关闭对话框'
+    'PASS About and Credits, offline licenses and three independent project links'
     Invoke-TestButton '深色'
     $beforeLanguage = @($vault,$config,$pref) | ForEach-Object { (Get-FileHash -LiteralPath $_).Hash }
     Invoke-TestButton 'English'
@@ -318,7 +324,11 @@ try {
     [void](Find-TestControl '*5/5 tools verified*' 'Text')
     'PASS English duplicate warning and local server test'
     Invoke-TestButton 'Settings'
-    [void](Find-TestControl "GPL-3.0 License · $version · Windows x64" 'Text')
+    [void](Find-TestControl 'GPL-3.0 License')
+    [void](Find-TestControl "*$version · Windows x64" 'Text')
+    Invoke-TestButton 'Third-party licenses'
+    [void](Find-TestControl '*libmpdec*' 'Text')
+    Invoke-TestButton 'Close dialog'
     [void](Find-TestControl 'Credits' 'Text')
     [void](Find-TestControl 'Kubai Icons · Website' 'Hyperlink')
     [void](Find-TestControl 'MIT License' 'Text')

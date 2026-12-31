@@ -1,5 +1,5 @@
 """Exercise the migration code without ever uninstalling an actual plugin."""
-import io,json,sys,threading,queue,os,hashlib
+import io,json,sys,threading,queue,os,hashlib,zipfile
 from pathlib import Path
 import manage as m, market, github, server
 
@@ -56,6 +56,38 @@ def test_public_download():
 test_public_download()
 passed('retry a transient download once, not certificate, size, or API limits')
 
+def test_skill_archive():
+    original=github.fetch
+    baseline=m.skill_payload()
+    def snapshot(license_data,revision=github.PIN):
+        buf=io.BytesIO()
+        root='skills-'+revision+'/'
+        with zipfile.ZipFile(buf,'w') as archive:
+            archive.writestr(root+'.codex-plugin/plugin.json',json.dumps({'name':'tavily','version':github.VERSION}))
+            if license_data is not None:archive.writestr(root+'LICENSE',license_data)
+            for name,data in baseline.items():
+                if name.endswith('.md'):archive.writestr(root+'skills/core/'+name,data)
+            archive.writestr(root+'skills/core/tavily-search/LICENSE','unexpected nested text')
+            archive.writestr(root+'skills/core/tavily-search/run.cmd','ignore')
+        github.fetch=lambda url,limit:buf.getvalue()
+        return github.snapshot(revision,baseline)[1]
+    try:
+        license_data=(m.HERE/'Tavily-Skills-LICENSE.txt').read_bytes()
+        assert snapshot(license_data)==baseline
+        changed=license_data+b'\nAdditional attribution.\n'
+        rejected(lambda:snapshot(changed))
+        update=snapshot(changed,'2'*40)
+        assert set(update)==set(baseline)
+        assert all(update[name]==changed for name in github.LICENSE_PATHS)
+        for invalid in (None,b' ',b'\x00',b'\xff',b'a'*65537):
+            rejected(lambda:snapshot(invalid,'2'*40))
+        for invalid in ('tavily-search/references/LICENSE','tavily-search/../LICENSE','tavily-fake/LICENSE'):
+            rejected(lambda:m.safe_skill(invalid))
+    finally:
+        github.fetch=original
+test_skill_archive()
+passed('only the same revision of the root Skills license may accompany verified Markdown')
+
 cfg=(f'[plugins."{m.PLUGIN}".mcp_servers.tavily]\nenabled = false\n'
     f'[apps."{m.APP}"]\ndefault_tools_enabled = false\nomit_tools_from = ["direct", "deferred", "code_mode"]\n'
     '[plugins."other@example"]\nenabled = true\n[apps."other"]\nenabled = true\n'
@@ -75,6 +107,7 @@ status='failed'
 rejected(lambda:m.main('offline-switch'))
 assert m.CONFIG.read_bytes()==before and marker.exists() and not m.SKILLSTATE.exists()
 assert not any(m.SKILLS.glob('*/SKILL.md'))
+assert not any(m.SKILLS.glob('*/LICENSE'))
 passed('refused uninstall rolls back the new files and protects original plugin')
 assert m.main('install')['current']
 status='removed'
@@ -85,6 +118,29 @@ final=m.CONFIG.read_text(encoding='utf-8')
 assert m.ID not in final and 'other@example' in final and 'mcp_servers.other' in final
 assert requests==['one','one']
 passed('simulated official removal, uninstall cannot revive stale marketplace rules')
+# Recreate a pre-1.0.1 receipt. A same-commit check should offer repair without writing.
+legacy=m.state(m.SKILLSTATE.read_bytes())
+for name in github.LICENSE_PATHS:
+    del legacy['files'][name]
+    m.safe_skill(name).unlink()
+m.SKILLSTATE.write_bytes(m.encrypt(legacy))
+github.latest=lambda:github.PIN
+github.snapshot=lambda sha,base:(github.VERSION,base)
+assert m.main('check')['target']==github.PIN
+license_file=m.SKILLS/'tavily-search/LICENSE'
+assert not license_file.exists()
+license_file.write_bytes(b'own file')
+rejected(lambda:m.main('update-'+github.PIN))
+assert license_file.read_bytes()==b'own file' and len(list(m.SKILLS.glob('*/LICENSE')))==1
+license_file.unlink()
+assert m.main('update-'+github.PIN)['owned']
+assert not m.main('check')['target'] and len(list(m.SKILLS.glob('*/LICENSE')))==6
+license_file.write_bytes(b'edited')
+rejected(lambda:m.main('remove-skills'))
+rejected(lambda:m.main('update-'+github.PIN))
+assert license_file.read_bytes()==b'edited'
+license_file.write_bytes(m.skill_payload()['tavily-search/LICENSE'])
+passed('repair missing licenses on request, never overwrite or remove manual license files')
 example=m.SKILLS/'tavily-search/SKILL.md'
 real=example.read_bytes();example.write_bytes(b'local edits')
 rejected(lambda:m.main('remove-skills'))
@@ -93,12 +149,15 @@ example.write_bytes(real)
 new='1'*40
 payload=m.skill_payload()
 payload['tavily-search/SKILL.md']+=b'\nUpdated test file.\n'
+for name in github.LICENSE_PATHS:payload[name]+=b'\nUpdated test license.\n'
 github.latest=lambda:new
 github.snapshot=lambda sha,base:('2.5.1',payload)
 assert m.main('check')['target']==new
 assert m.main('update-'+new)['release']=='2.5.1'
 assert example.read_bytes()==payload['tavily-search/SKILL.md']
+assert license_file.read_bytes()==payload['tavily-search/LICENSE']
 assert not m.main('remove-skills')['owned']
+assert not any(m.SKILLS.glob('*/LICENSE'))
 passed('protect manual edits, discover and install a different GitHub commit, then remove')
 # Exercise the live stdio loop with an in-memory transport and two encrypted vault revisions.
 class Transport:

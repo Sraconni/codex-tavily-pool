@@ -10,6 +10,9 @@ digests={
 # Keep only the app version in the standalone runtime.
 version=json.loads((base/"package.json").read_text(encoding="utf-8"))["version"]
 inputs={"VERSION":version.encode("ascii")}
+# Keep the notices accessible even when the installed MCP runs without the GUI.
+inputs["codex-tavily-pool-LICENSE.txt"]=(base/"LICENSE").read_bytes()
+inputs["THIRD-PARTY-NOTICES.txt"]=(base/"THIRD-PARTY-NOTICES.txt").read_bytes()
 for key,value in digests.items():
     p=base/"vendor"/key
     if hashlib.sha256(p.read_bytes()).hexdigest()!=value:raise ValueError("Checksum mismatch: "+key)

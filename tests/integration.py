@@ -91,6 +91,8 @@ def test():
     unpack()
     version=json.loads((tests.parent/'package.json').read_text(encoding='utf-8'))['version']
     assert (runtime/'VERSION').read_text(encoding='ascii')==version
+    assert (runtime/'codex-tavily-pool-LICENSE.txt').read_bytes()==(tests.parent/'LICENSE').read_bytes()
+    assert (runtime/'THIRD-PARTY-NOTICES.txt').read_bytes()==(tests.parent/'THIRD-PARTY-NOTICES.txt').read_bytes()
     assert not call('test')['active']
     passed('versioned runtime handshake without keys or Codex configuration')
     if '--smoke' in sys.argv:return
@@ -100,6 +102,9 @@ def test():
     online='--download' in sys.argv
     a=call('github' if online else 'offline')
     assert a['manual']==6 and a['owned'] and not config.exists()
+    licenses=list((codex/'skills').glob('tavily-*/LICENSE'))
+    assert len(licenses)==6 and all(p.read_text(encoding='utf-8').strip() for p in licenses)
+    if not online:assert all(p.read_bytes()==(runtime/'Tavily-Skills-LICENSE.txt').read_bytes() for p in licenses)
     passed(('GitHub download' if online else 'offline archive')+' and install six verified skills without plugin')
     if online:
         assert not call('check')['target']
@@ -131,6 +136,7 @@ def test():
     assert not config.exists() and not prefs.exists()
     if '--codex' in sys.argv:app_inventory(0)
     assert not call('remove-skills')['owned']
+    assert not any(p.exists() for p in licenses)
     passed('uninstall removes only local registration and managed preference, skills stay independent')
     python=next((root/'runtime').glob('*/python.exe'))
     subprocess.run([str(python),'-I','-B',str(tests/'lifecycle.py')],env=env,cwd=home,check=True,timeout=75)

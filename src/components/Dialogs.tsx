@@ -6,6 +6,7 @@ import { nextName } from "@/lib/pool";
 import { Button, Modal, Note, Switch } from "./ui/core";
 import * as K from "./icons";
 import { Mask } from "./Detail";
+import { LicenseReader } from "./LicenseReader";
 
 function Form({ manager: m, row }: { manager: Manager; row?: KeyRow }) {
   const t = useLocale();
@@ -170,6 +171,7 @@ export function Dialogs({ manager: m }: { manager: Manager }) {
   const t = useLocale();
   const d = m.dialog;
   if (!d) return null;
+  if (d.kind === "license") return <LicenseReader document={d.document} onDismiss={m.close} />;
   if (d.kind === "help") return <Help manager={m} />;
   if (d.kind === "add" || d.kind === "edit")
     return <Form manager={m} row={d.kind === "edit" ? d.key : undefined} />;

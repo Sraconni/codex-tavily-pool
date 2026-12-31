@@ -5,6 +5,14 @@ from market import Issue,check
 PIN='7805c202e844e1542d54a2458dbcec8e08245eef'
 VERSION='2.4.3'
 NAMES={'tavily-'+x for x in ('search','sdk','entity','list','monitor','research')}
+LICENSE_PATHS={name+'/LICENSE' for name in NAMES}
+
+def skill_licenses(data):
+    # Keep the notice from the same revision as the Markdown, including offline installs.
+    text=data.decode('utf-8-sig')
+    if not text.strip() or '\x00' in text or len(data)>65536:raise ValueError('Invalid Skills license')
+    return {name:data for name in LICENSE_PATHS}
+
 def fetch(url,limit):
     # Retry a single public GET, never an installation or a plugin operation.
     req=urllib.request.Request(url,headers={'User-Agent':'codex-tavily-pool/'+server.VERSION})
@@ -47,6 +55,9 @@ def snapshot(commit,baseline):
             manifest=json.loads(archive.read(prefix+'.codex-plugin/plugin.json'))
             version=manifest['version']
             if manifest.get('name')!='tavily' or not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+',version):raise ValueError()
+            license_file,=[f for f in archive.infolist() if f.filename==prefix+'LICENSE']
+            if license_file.file_size>65536:raise ValueError()
+            actual.update(skill_licenses(archive.read(license_file)))
             for f in archive.infolist():
                 if not f.filename.startswith(prefix+'skills/'):continue
                 rel=f.filename[len(prefix+'skills/'):]

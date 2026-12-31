@@ -99,6 +99,31 @@
 .about-link:focus-visible {
   background: var(--blue-soft);
 }
+.license-link,
+.license-row {
+  color: var(--blue);
+  font-weight: 500;
+  border-radius: 4px;
+}
+.license-link:hover,
+.license-link:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.license-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  border-top: 1px solid var(--fine);
+  padding: 9px 0;
+  font-size: 12.5px;
+}
+.license-row:hover,
+.license-row:focus-visible {
+  color: var(--blue-hover);
+  background: var(--quiet-blue);
+}
 .setting-row + .setting-row,
 .action-row + .setting-row,
 .inventory + .inventory {
@@ -274,6 +299,58 @@
 .dialog-content.wide {
   width: min(524px, calc(100vw - 36px));
 }
+.dialog-content.license-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(790px, calc(100vw - 36px));
+  height: min(760px, calc(100vh - 52px));
+}
+.license-reader {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  margin-top: 14px;
+  gap: 12px;
+}
+.license-search {
+  display: flex;
+  align-items: center;
+  padding: 2px 3px 2px 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  color: var(--muted);
+}
+.license-search:focus-within {
+  border-color: var(--blue);
+}
+.license-search input {
+  flex: 1;
+  padding: 5px 9px;
+  color: var(--text);
+  outline: none;
+}
+.license-search small {
+  margin-right: 6px;
+}
+.license-text {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--fine);
+  border-radius: 9px;
+  padding: 16px 18px;
+  background: var(--panel);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 13px/1.65 var(--font-mono);
+}
+.license-text mark {
+  background: #ffd66e;
+  color: #392504;
+  border-radius: 2px;
+}
 .dialog-content h2 {
   font-size: 18px;
 }
@@ -366,10 +443,14 @@
 @media (max-height: 969px) {
   .settings {
     --row-space: clamp(8px, 5vh - 29px, 18px);
-    padding-block: 18px 15px;
+    padding-block: 16px 12px;
   }
   .settings .setting-row {
     padding-block: var(--row-space);
+  }
+  .settings .setting-row p {
+    margin-top: 2px;
+    line-height: 1.55;
   }
   .settings .subheading {
     margin-block: calc(var(--row-space) + 4px) calc(var(--row-space) / 2 + 2px);

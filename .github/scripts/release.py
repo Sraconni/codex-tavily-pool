@@ -1,9 +1,11 @@
 """Prepare a GitHub release from a tested Windows build of the selected master commit."""
+from io import BytesIO
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
+import tarfile
 import time
 import zipfile
 
@@ -14,7 +16,6 @@ import package
 VERSION = package.VERSION
 ARTIFACT = f"{package.NAME}-{VERSION}-windows-x64"
 ASSETS = ROOT / "release-files"
-FILES = (*package.PUBLIC, package.BINARY.name, package.NAME + "-source.zip")
 
 
 def api(path, *flags):
@@ -69,22 +70,66 @@ def tested_build(commit):
 
 def verify_assets():
     files = {p.name: p for p in ASSETS.iterdir()}
-    if set(files) != {*FILES, "SHA256SUMS"}:
+    if set(files) != {*package.ASSETS, package.RECEIPT.name}:
         raise ValueError("Unexpected release files.")
-    hashes = {name: package.digest(path) for name, path in files.items()}
-    checks = "".join(f"{hashes[name]}  {name}\n" for name in sorted(FILES, key=str.casefold))
-    if files["SHA256SUMS"].read_text(encoding="ascii") != checks:
+    # The receipt travels only between jobs. Check it against this checkout
+    # before selecting the two public assets by name.
+    binary = files[package.BINARY.name]
+    package.verify_build(binary, files[package.RECEIPT.name])
+    if package.checked(files["SHA256SUMS"]).read_bytes() != package.checksums(binary).encode("ascii"):
         raise ValueError("Invalid checksums.")
-    for name in package.PUBLIC:
-        if hashes[name] != package.digest(ROOT / name):
-            raise ValueError(f"Unexpected {name}.")
-    with zipfile.ZipFile(files[package.NAME + "-source.zip"]) as archive:
-        if archive.namelist() != [f"{package.NAME}/{name}" for name in package.FILES]:
-            raise ValueError("Unexpected source file list.")
-        for name in package.FILES:
-            if archive.read(f"{package.NAME}/{name}") != (ROOT / name).read_bytes():
-                raise ValueError(f"Source does not match the selected commit: {name}")
-    return hashes
+    return {name: package.digest(files[name]) for name in package.ASSETS}
+
+
+def verify_archive(data, kind, tracked):
+    """Compare files, not compressed bytes or the tag-dependent archive prefix."""
+    remaining = set(tracked)
+    prefix = None
+
+    def check(path, size, read):
+        nonlocal prefix
+        top, _, name = path.partition("/")
+        if not top or top in (".", "..") or name not in remaining or prefix not in (None, top):
+            raise ValueError(f"Unexpected {kind} entry: {path}")
+        prefix = top
+        expected = package.checked(ROOT / name)
+        if size != expected.stat().st_size or read() != expected.read_bytes():
+            raise ValueError(f"{kind} differs from the selected commit: {name}")
+        remaining.remove(name)
+
+    if kind == "zipball":
+        with zipfile.ZipFile(BytesIO(data)) as archive:
+            for entry in archive.infolist():
+                if not entry.is_dir():
+                    check(entry.filename, entry.file_size, lambda: archive.read(entry))
+    elif kind == "tarball":
+        with tarfile.open(fileobj=BytesIO(data), mode="r:gz") as archive:
+            for entry in archive:
+                if entry.isdir():
+                    continue
+                if not entry.isfile():
+                    raise ValueError(f"Unexpected tar entry: {entry.name}")
+                check(entry.name, entry.size, lambda: archive.extractfile(entry).read())
+    else:
+        raise ValueError("Unsupported source archive.")
+    if remaining:
+        raise ValueError(f"{kind} is missing {sorted(remaining)}")
+
+
+def verify_sources(commit):
+    if subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip() != commit:
+        raise ValueError("Checkout does not match the selected commit.")
+    tracked = set(subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT).decode().split("\0")) - {""}
+    missing = set(package.FILES) - tracked
+    if missing:
+        raise ValueError(f"Build inputs missing from Git: {sorted(missing)}")
+    # GitHub generates the tag archives from this same tree when the draft
+    # is published. No tag is created or moved during this read-only check.
+    for kind in ("zipball", "tarball"):
+        path = f"repos/{os.environ['GITHUB_REPOSITORY']}/{kind}/{commit}"
+        data = subprocess.check_output(["gh", "api", path])
+        verify_archive(data, kind, tracked)
+        print(f"Verified {len(tracked)} files in the GitHub {kind}.")
 
 
 def draft(commit, title, body):
@@ -115,6 +160,7 @@ def main(action):
     title, body = notes(commit)
     if action == "plan":
         available()
+        verify_sources(commit)
         output("artifact", ARTIFACT)
         output("run_id", tested_build(commit))
     elif action == "draft":

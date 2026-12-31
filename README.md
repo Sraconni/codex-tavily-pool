@@ -61,13 +61,18 @@ python build.py tests
 # Windows UI tests (requires PowerShell 7)
 npm run test:desktop -- .\build\bin\codex-tavily-pool.exe
 
-# Package the EXE, source and checksums in outputs/<version>/
+# Check dependency licenses after building
+python -B .github/scripts/licenses.py
+
+# Package the EXE and SHA256SUMS in outputs/<version>/
 python package.py
 ```
 
 </details>
 
 ## License and credits
+
+Read the licenses offline in **Settings → About** and **Settings → Credits**. The **Source code** downloads in each release contain the matching source and build instructions.
 
 - **Code** · [GNU GPL v3.0](LICENSE) · [Third-party notices](THIRD-PARTY-NOTICES.txt)
 - **Skills** · [Tavily Skills](https://github.com/tavily-ai/skills) (MIT)

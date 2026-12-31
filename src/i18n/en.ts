@@ -49,6 +49,16 @@ export const en: Dictionary = {
   credits: "Credits",
   website: "Website",
   license: (name: string) => `${name} License`,
+  thirdPartyLicenses: "Third-party licenses",
+  gplSummary:
+    "This app is distributed under GNU GPL v3 without warranty. Source code is available with the matching release.",
+  noticesSummary: "Copyright notices and license terms for the components included in this release.",
+  findInLicense: "Find in document",
+  previousMatch: "Previous match",
+  nextMatch: "Next match",
+  noLicenseMatch: "No matches",
+  readingLicense: "Opening document…",
+  licenseUnavailable: "Couldn’t open the bundled document.",
   openInBrowser: "Open in your default browser",
   browserError: "Couldn’t open the link. Check your default browser settings.",
 

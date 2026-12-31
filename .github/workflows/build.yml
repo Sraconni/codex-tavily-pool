@@ -38,8 +38,14 @@ jobs:
         run: python build.py tests
       - name: Build the Windows application
         run: python build.py release
-      - name: Verify and package the executable and source
-        run: python package.py
+      - name: Check dependency licenses and bundled notices
+        run: python -B .github/scripts/licenses.py
+      - name: Verify and package the executable and checksum
+        run: |
+          python -B package.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Release verifies this receipt but never attaches it to a release.
+          Copy-Item -LiteralPath build/bin/inputs.sha256 -Destination 'outputs/${{ steps.app.outputs.version }}/'
 
       - name: Upload the verified Windows build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -52,13 +52,40 @@ function ProjectSection({ project, manager }: { project: "app" | "icons"; manage
         <div className="setting-row">
           <div>
             <strong>{destinations[project].name}</strong>
-            <p>{isApp ? `${license} · ${version} · Windows x64` : license}</p>
+            <p>
+              {isApp ? (
+                <>
+                  <button
+                    type="button"
+                    className="license-link"
+                    onClick={() => manager.open({ kind: "license", document: "gpl" })}
+                  >
+                    {license}
+                  </button>
+                  {` · ${version} · Windows x64`}
+                </>
+              ) : (
+                license
+              )}
+            </p>
           </div>
           <div className="about-links">
             {!isApp && <AboutLink to="website" manager={manager} />}
             <AboutLink to={project} manager={manager} />
           </div>
         </div>
+        {!isApp && (
+          <button
+            type="button"
+            className="license-row"
+            data-kubai-trigger=""
+            onClick={() => manager.open({ kind: "license", document: "thirdParty" })}
+          >
+            <Icon icon={K.BookOpenText} size={16} trigger="parent" aria-hidden="true" />
+            {t.thirdPartyLicenses}
+            <Icon icon={K.ChevronRight} className="ml-auto" size={15} trigger="parent" aria-hidden="true" />
+          </button>
+        )}
       </section>
     </>
   );

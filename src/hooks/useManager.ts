@@ -28,6 +28,7 @@ export type ConfirmSetup = {
 };
 export type DialogState =
   | { kind: "add" | "help" }
+  | { kind: "license"; document: "gpl" | "thirdParty" }
   | { kind: "edit" | "delete" | "last"; key: KeyRow }
   | { kind: "import"; preview: ImportPreview }
   | ConfirmSetup;

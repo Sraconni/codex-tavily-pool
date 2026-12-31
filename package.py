@@ -1,4 +1,4 @@
-"""Package a verified Windows build and matching source by release version."""
+"""Verify a Windows build and stage the two downloadable release assets."""
 from contextlib import contextmanager
 from hashlib import sha256
 from pathlib import Path
@@ -7,7 +7,6 @@ import re
 import shutil
 import tomllib
 from uuid import uuid4
-import zipfile
 
 ROOT = Path(__file__).resolve().parent
 NAME = "codex-tavily-pool"
@@ -19,12 +18,15 @@ VERSION = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["versi
 if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", VERSION):
     raise RuntimeError("Expected a numeric major.minor.patch application version.")
 RELEASE = OUTPUTS / VERSION
-PUBLIC = ("LICENSE", "README.md", "THIRD-PARTY-NOTICES.txt")
+ASSETS = (BINARY.name, "SHA256SUMS")
 
-# Never recursively archive a working directory. Include the build inputs,
-# dependency locks and tests, even in a source tree without Git metadata.
+# The build receipt ties the EXE to these exact sources, even without Git.
+# GitHub provides source archives. The release job checks both against the commit.
 FILES = (
-    *PUBLIC, ".gitattributes", ".gitignore", "build.py", "package.py", "assets/mark.svg",
+    "LICENSE", "README.md", "THIRD-PARTY-NOTICES.txt", ".gitattributes", ".gitignore",
+    "build.py", "package.py", "assets/mark.svg",
+    ".github/scripts/licenses.py", ".github/licenses.lock", ".github/scripts/release.py",
+    ".github/workflows/build.yml", ".github/workflows/release.yml",
     "components.json", "index.html", "package.json", "package-lock.json",
     "tsconfig.json", "vite.config.ts", "playwright.config.ts",
     "src/main.tsx", "src/App.tsx", "src/styles.css",
@@ -33,7 +35,8 @@ FILES = (
     "src/hooks/useManager.ts", "src/hooks/usePreferences.ts",
     "src/lib/api.ts", "src/lib/pool.ts", "src/lib/utils.ts",
     "src/components/icons.ts", "src/components/ui/core.tsx",
-    "src/components/Detail.tsx", "src/components/Dialogs.tsx", "src/components/Pool.tsx",
+    "src/components/Detail.tsx", "src/components/Dialogs.tsx", "src/components/LicenseReader.tsx",
+    "src/components/Pool.tsx",
     "src/components/Settings.tsx", "src/components/Setup.tsx", "src/components/Shell.tsx",
     "src/components/Statistics.tsx",
     "src-tauri/Cargo.toml", "src-tauri/Cargo.lock", "src-tauri/build.rs",
@@ -46,6 +49,7 @@ FILES = (
     "vendor/python.zip", "vendor/tomlkit.whl", "vendor/skills.zip",
     "tests/integration.py", "tests/fixture.py", "tests/lifecycle.py", "tests/relocation.py", "tests/test_router.py",
     "tests/pool.test.ts", "tests/i18n.test.ts", "tests/ui.spec.ts", "tests/desktop.ps1",
+    "tests/test_release.py",
 )
 
 
@@ -85,8 +89,8 @@ def record(original):
     checked(RECEIPT).write_text(original + digest(BINARY), encoding="utf-8")
 
 
-def verify_build():
-    blob = checked(BINARY).read_bytes()
+def verify_build(binary=BINARY, receipt=RECEIPT):
+    blob = checked(binary).read_bytes()
     pe = int.from_bytes(blob[60:64], "little")
     if (blob[:2] != b"MZ" or blob[pe:pe+6] != b"PE\0\0\x64\x86" or
             int.from_bytes(blob[pe+92:pe+94], "little") != 2):
@@ -99,23 +103,14 @@ def verify_build():
         for path in (str(root), root.as_posix()):
             if any(path.encode(enc) in blob for enc in ("utf-8", "utf-16-le")):
                 raise RuntimeError("Build contains a private path. Check source path remapping.")
-    if checked(RECEIPT).read_text(encoding="utf-8") != inputs() + sha256(blob).hexdigest():
+    if checked(receipt).read_text(encoding="utf-8") != inputs() + sha256(blob).hexdigest():
         raise RuntimeError("The EXE or source changed. Run python build.py release first.")
     if "(LICENSE)" not in (ROOT / "README.md").read_text(encoding="utf-8"):
         raise RuntimeError("Missing README license link.")
 
 
-def write_source(archive):
-    with zipfile.ZipFile(archive, "x") as z:
-        for name in FILES:
-            entry = zipfile.ZipInfo(NAME + "/" + name)
-            z.writestr(entry, checked(ROOT / name).read_bytes(), compress_type=zipfile.ZIP_DEFLATED)
-    with zipfile.ZipFile(archive) as z:
-        if z.testzip() or z.namelist() != [NAME + "/" + f for f in FILES]:
-            raise RuntimeError("Unexpected source package content.")
-        for name in FILES:
-            if z.read(NAME + "/" + name) != checked(ROOT / name).read_bytes():
-                raise RuntimeError("Source mismatch: " + name)
+def checksums(binary):
+    return f"{digest(binary)}  {BINARY.name}\n"
 
 
 def remove_generated(folder):
@@ -123,7 +118,7 @@ def remove_generated(folder):
     checked(folder)
     if folder.parent != OUTPUTS or not folder.name.startswith(".release-"):
         raise RuntimeError("Unexpected staging directory.")
-    for name in (*PUBLIC, BINARY.name, NAME + "-source.zip", "SHA256SUMS"):
+    for name in ASSETS:
         checked(folder / name).unlink(missing_ok=True)
     folder.rmdir()
 
@@ -146,28 +141,20 @@ def main():
     checked(OUTPUTS).mkdir(exist_ok=True)
     checked(RELEASE)
     with staging() as stage:
-        archive = stage / (NAME + "-source.zip")
-        write_source(archive)
-        for source in (BINARY, *(ROOT / n for n in PUBLIC)):
-            dest = stage / source.name
-            shutil.copyfile(checked(source), dest)
-            if digest(source) != digest(dest):
-                raise RuntimeError("Copy failed: " + source.name)
-        checks = "".join(f"{digest(p)}  {p.name}\n"
-                         for p in sorted(stage.iterdir(), key=lambda item: item.name.casefold()))
+        dest = stage / BINARY.name
+        shutil.copyfile(checked(BINARY), dest)
+        verify_build(dest)
+        checks = checksums(dest)
         (stage / "SHA256SUMS").write_text(checks, encoding="ascii", newline="\n")
         verify_build()
         if RELEASE.exists():
             # Only refresh files from a prior, unmodified release. Never
             # overwrite a user edit or touch any historical release.
             manifest = checked(RELEASE / "SHA256SUMS")
-            previous = manifest.read_text(encoding="ascii")
-            names = {p.name for p in stage.iterdir()} - {"SHA256SUMS"}
-            if {p.name for p in RELEASE.iterdir()} != names | {"SHA256SUMS"}:
+            if {p.name for p in RELEASE.iterdir()} != set(ASSETS):
                 raise RuntimeError("The release directory contains other files. It was left untouched.")
-            current = "".join(f"{digest(RELEASE / n)}  {n}\n"
-                              for n in sorted(names, key=str.casefold))
-            if previous != current:
+            current = checksums(RELEASE / BINARY.name)
+            if manifest.read_bytes() != current.encode("ascii"):
                 raise RuntimeError("Existing release was edited. Preserve it before repackaging.")
             if current == checks:
                 print("Verified identical release in", RELEASE.relative_to(ROOT))
@@ -182,7 +169,7 @@ def main():
             remove_generated(backup)
         else:
             stage.rename(RELEASE)
-        print("Verified Windows x64 GUI and", len(FILES), "source files.")
+        print("Verified Windows x64 GUI against", len(FILES), "build inputs.")
         print(checks, end="")
         print("Release:", RELEASE.relative_to(ROOT))
 

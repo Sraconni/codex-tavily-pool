@@ -1,7 +1,13 @@
 use std::{env, path::PathBuf, process::Command};
 
 fn main() {
-    for path in ["../mcp", "../vendor", "../package.json"] {
+    for path in [
+        "../mcp",
+        "../vendor",
+        "../package.json",
+        "../LICENSE",
+        "../THIRD-PARTY-NOTICES.txt",
+    ] {
         println!("cargo:rerun-if-changed={path}");
     }
     let archive = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("local-mcp.zip");

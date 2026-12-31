@@ -23,7 +23,7 @@ concurrency:
 
 jobs:
   plan:
-    name: Check version, notes and Windows build
+    name: Verify version, source archives and Windows build
     runs-on: ubuntu-24.04
     timeout-minutes: 80
     outputs:
@@ -38,7 +38,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Find a tested build of this exact commit
+      - name: Check GitHub source archives and find a tested build of this commit
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}
@@ -75,7 +75,7 @@ jobs:
           github-token: ${{ github.token }}
           run-id: ${{ needs.plan.outputs.run_id || github.run_id }}
           digest-mismatch: error
-      - name: Create draft and verify uploaded assets
+      - name: Create draft and verify the EXE and SHA256SUMS
         id: draft
         env:
           GH_TOKEN: ${{ github.token }}

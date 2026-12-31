@@ -151,6 +151,7 @@ export function Modal({
   onDismiss,
   locked,
   wide = false,
+  className,
 }: {
   title: string;
   intro: ReactNode;
@@ -158,6 +159,7 @@ export function Modal({
   onDismiss: () => void;
   locked?: boolean;
   wide?: boolean;
+  className?: string;
 }) {
   const t = useLocale();
   return (
@@ -170,7 +172,7 @@ export function Modal({
       <Dialog.Portal>
         <Dialog.Overlay className="dialog-overlay" />
         <Dialog.Content
-          className={cn("dialog-content", wide && "wide")}
+          className={cn("dialog-content", wide && "wide", className)}
           onOpenAutoFocus={(event) => {
             const first = (event.currentTarget as HTMLElement).querySelector<HTMLElement>(
               "[data-initial-focus]",

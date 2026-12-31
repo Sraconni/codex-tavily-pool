@@ -72,6 +72,7 @@ def main():
         run(npm, "run", "build")
         run(npm, "test")
         run(cargo, "test", "--locked", "--manifest-path", "src-tauri/Cargo.toml")
+        run(sys.executable, "-B", "tests/test_release.py")
         run(sys.executable, "-B", "tests/test_router.py")
         run(sys.executable, "-B", "tests/integration.py")
         run(npm, "run", "test:ui")

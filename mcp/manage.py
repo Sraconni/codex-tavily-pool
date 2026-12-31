@@ -28,6 +28,7 @@ RETIRED={
     'B7D3D870018351879BE9':(21577377,'dc46df6299f12da9015b66a65316e82649909e7d0c8c7e182886280bcfed89f2'),
     '795403C604C81597760C':(21578541,'a35aefc26e4c72e4d42ba2f3f5ad49e7d412f23b898dc0288b7fc2f7e63d6c43'),
     '5AC03A1763531A89325E':(21577749,'2bd4aaf1e1a3f4084e754c41175914cd0e9236a74236a88c2c01d136c07f7e2a'),
+    '51833F82D34D8D596B9B':(21591819,'a4f320dfbcb47356348aa728f43d277252f0243bb464854495b4bce0087f40bf'),  # 1.0.0
 }
 SKILLS=CODEX/'skills'
 MARKET='openai-curated-remote'
@@ -218,7 +219,7 @@ def test():
     return len(vault['tokens'])
 
 def skill_payload():
-    result={}
+    result=github.skill_licenses((HERE/'Tavily-Skills-LICENSE.txt').read_bytes())
     for f in (HERE/'skills').rglob('*.md'):
         name=f.relative_to(HERE/'skills').as_posix()
         need(name.split('/')[0] in NAMES,'内置技能包异常。')
@@ -227,8 +228,9 @@ def skill_payload():
     return result
 
 def safe_skill(name):
-    need(re.fullmatch(r'tavily-[a-z]+/(references/)?[A-Za-z0-9-]+\.md',name)
-         and name.split('/')[0] in NAMES,'技能文件位置不正确。')
+    need(name in github.LICENSE_PATHS or
+         (re.fullmatch(r'tavily-[a-z]+/(references/)?[A-Za-z0-9-]+\.md',name)
+          and name.split('/')[0] in NAMES),'技能文件位置不正确。')
     p=SKILLS/name
     need(p.resolve().is_relative_to(SKILLS.resolve()) and not SKILLS.is_symlink() and not SKILLS.is_junction(),
          '发现技能目录链接，请手动确认。')
@@ -579,8 +581,10 @@ def main(action):
         old=state(read(SKILLSTATE))
         sha=github.latest()
         if sha==old['commit']:
-            if any(data is None or hashlib.sha256(data).hexdigest()!=expected
-                   for name,expected in old['files'].items() for data in [read(safe_skill(name))]):
+            # Older installations tracked only Markdown. Offer repair, never edit on inspection.
+            if (not github.LICENSE_PATHS<=old['files'].keys() or
+                any(data is None or hashlib.sha256(data).hexdigest()!=expected
+                    for name,expected in old['files'].items() for data in [read(safe_skill(name))])):
                 target=sha;available=old['version'];notice='发现缺失或修改的 Skills，可修复缺失文件。手工修改不会被覆盖。'
             else:notice='当前 6 个 Skills 与 GitHub 主分支一致。'
         else:
