@@ -280,8 +280,10 @@ test("plain icons follow rotation and keep the app mark distinct", async ({ page
     }
   }
   await button(page, "设置").click();
-  await expect(page.locator(".app-mark")).toHaveCount(1);
-  await expect(page.locator(".titlebar .app-mark")).toHaveCSS("background-image", /linear-gradient/);
+  const mark = page.locator(".titlebar .app-mark");
+  await expect(mark).toHaveClass(/kubai-icon-key-round-sync/);
+  await expect(mark).toHaveCSS("color", "rgb(73, 107, 250)");
+  await expect(mark).toHaveCSS("background-image", "none");
 });
 
 test("usage pairs each tool with its count and next key, and opens the sorted key's breakdown", async ({
@@ -448,6 +450,10 @@ test("first launch and guarded last key", async ({ page }) => {
 
 test("animated Kubai trigger, reduced motion and confirmation boundaries", async ({ page }) => {
   await open(page);
+  const mark = page.locator(".titlebar .app-mark");
+  const resting = await mark.innerHTML();
+  await mark.hover();
+  await expect.poll(() => mark.innerHTML(), { intervals: [50, 75, 125] }).not.toBe(resting);
   const gear = page.getByRole("button", { name: "设置", exact: true });
   const svg = gear.locator("svg");
   const still = await svg.innerHTML();
@@ -461,6 +467,10 @@ test("animated Kubai trigger, reduced motion and confirmation boundaries", async
   await gear.hover();
   await page.waitForTimeout(140);
   expect(await svg.innerHTML()).toBe(quiet);
+  const quietMark = await mark.innerHTML();
+  await mark.hover();
+  await page.waitForTimeout(140);
+  expect(await mark.innerHTML()).toBe(quietMark);
   await page.getByRole("button", { name: "MCP 服务" }).click();
   await expect(page.getByRole("switch", { name: "优先使用 Tavily" })).toBeDisabled();
   await page.getByRole("button", { name: "检测服务" }).click();

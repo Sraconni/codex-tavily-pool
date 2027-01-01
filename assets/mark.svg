@@ -1,16 +1,66 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="512" height="512">
-  <!-- Layers by Kubai Icons, see THIRD-PARTY-NOTICES.txt. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -3 31 31" width="512" height="512" fill="none">
+  <!-- key-round-sync by Kubai Icons, see THIRD-PARTY-NOTICES.txt. -->
   <defs>
-    <linearGradient id="blue" x1="0" y1="0" x2=".7" y2="1">
-      <stop stop-color="#7093ff" />
-      <stop offset="1" stop-color="#3154d7" />
+    <linearGradient id="loS-key" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#98abfc"/>
+      <stop offset="1" stop-color="#859bfc"/>
     </linearGradient>
+    <linearGradient id="upS-key" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#cfd8fe"/>
+      <stop offset="1" stop-color="#b1bffd"/>
+    </linearGradient>
+    <filter id="sh-key" x="-22" y="-22" width="66" height="66" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="2"/>
+      <feOffset dy="2" result="o"/>
+      <feFlood flood-opacity="0.21" flood-color="#90a5fc"/>
+      <feComposite in2="o" operator="in"/>
+      <feMerge>
+        <feMergeNode/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <filter id="hi-key" x="-22" y="-22" width="66" height="66" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feColorMatrix in="SourceAlpha" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="a"/>
+      <feOffset in="a" dy="0.7"/>
+      <feGaussianBlur stdDeviation="0.35"/>
+      <feComposite in2="a" operator="arithmetic" k2="-1" k3="1"/>
+      <feColorMatrix type="matrix" values="0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0.5 0"/>
+      <feBlend in2="SourceGraphic" mode="overlay"/>
+    </filter>
+    <mask id="ol-key-0" maskUnits="userSpaceOnUse" x="-40" y="-40" width="111" height="109">
+      <rect x="-40" y="-40" width="111" height="109" fill="#fff"/>
+      <path d="M-0.765 1.8Q-0.765 1.8 -0.765 1.8L-11.8 1.8Q-12.4 1.8 -12.4 1.2L-12.4 -1.2Q-12.4 -1.8 -11.8 -1.8L-0.765 -1.8Q-0.765 -1.8 -0.765 -1.8A7 7 0 0 0 -0.765 1.8ZM-12.4 -4.3Q-12.4 -4.8 -11.9 -4.8L-9.9 -4.8Q-9.4 -4.8 -9.4 -4.3L-9.4 -1Q-9.4 -1 -9.4 -1L-12.4 -1Q-12.4 -1 -12.4 -1ZM-7.8 -3.5Q-7.8 -4 -7.3 -4L-5.9 -4Q-5.4 -4 -5.4 -3.5L-5.4 -1Q-5.4 -1 -5.4 -1L-7.8 -1Q-7.8 -1 -7.8 -1Z" fill="#000"/>
+    </mask>
+    <mask id="ol-key-1" maskUnits="userSpaceOnUse" x="-40" y="-40" width="111" height="109">
+      <rect x="-40" y="-40" width="111" height="109" fill="#fff"/>
+      <path d="M0 0A6 6 0 1 0 12 0A6 6 0 1 0 0 0ZM6.8 0A1.6 1.6 0 1 0 10 0A1.6 1.6 0 1 0 6.8 0Z" fill="#000" fill-rule="evenodd"/>
+    </mask>
   </defs>
-  <rect width="64" height="64" rx="16" fill="url(#blue)" />
-  <g transform="translate(8 8) scale(2)">
-    <path d="M3 17.04L12 20.82L21 17.04" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="M3 12.44L12 16.22L21 12.44" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="M6.265 9.211C4.308 8.389 3.423 8.018 3.423 7.22C3.423 6.422 4.308 6.051 6.265 5.229L10.954 3.259C11.386 3.078 11.698 2.947 12 2.947C12.302 2.947 12.614 3.078 13.046 3.259L17.735 5.229C19.692 6.051 20.577 6.422 20.577 7.22C20.577 8.018 19.692 8.389 17.735 9.211L13.046 11.181C12.614 11.362 12.302 11.493 12 11.493C11.698 11.493 11.386 11.362 10.954 11.181Z" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-
+  <mask id="kbk-key" maskUnits="userSpaceOnUse" x="-40" y="-40" width="111" height="109">
+    <rect x="-40" y="-40" width="111" height="109" fill="#fff"/>
+    <circle cx="22.6" cy="18.4" r="6.4" fill="#000"/>
+  </mask>
+  <g mask="url(#kbk-key)">
+    <g transform="translate(-0.95 -0.75) scale(1.1)">
+      <g filter="url(#sh-key)">
+        <g filter="url(#hi-key)">
+          <g transform="translate(15.5 12.5) rotate(-45)">
+            <path d="M-0.765 1.8Q-0.765 1.8 -0.765 1.8L-11.8 1.8Q-12.4 1.8 -12.4 1.2L-12.4 -1.2Q-12.4 -1.8 -11.8 -1.8L-0.765 -1.8Q-0.765 -1.8 -0.765 -1.8A7 7 0 0 0 -0.765 1.8ZM-12.4 -4.3Q-12.4 -4.8 -11.9 -4.8L-9.9 -4.8Q-9.4 -4.8 -9.4 -4.3L-9.4 -1Q-9.4 -1 -9.4 -1L-12.4 -1Q-12.4 -1 -12.4 -1ZM-7.8 -3.5Q-7.8 -4 -7.3 -4L-5.9 -4Q-5.4 -4 -5.4 -3.5L-5.4 -1Q-5.4 -1 -5.4 -1L-7.8 -1Q-7.8 -1 -7.8 -1Z" fill="none" stroke-width="1" stroke="url(#loS-key)"/>
+            <path d="M-0.765 1.8Q-0.765 1.8 -0.765 1.8L-11.8 1.8Q-12.4 1.8 -12.4 1.2L-12.4 -1.2Q-12.4 -1.8 -11.8 -1.8L-0.765 -1.8Q-0.765 -1.8 -0.765 -1.8A7 7 0 0 0 -0.765 1.8ZM-12.4 -4.3Q-12.4 -4.8 -11.9 -4.8L-9.9 -4.8Q-9.4 -4.8 -9.4 -4.3L-9.4 -1Q-9.4 -1 -9.4 -1L-12.4 -1Q-12.4 -1 -12.4 -1ZM-7.8 -3.5Q-7.8 -4 -7.3 -4L-5.9 -4Q-5.4 -4 -5.4 -3.5L-5.4 -1Q-5.4 -1 -5.4 -1L-7.8 -1Q-7.8 -1 -7.8 -1Z" fill="url(#loS-key)"/>
+            <path d="M0 0A6 6 0 1 0 12 0A6 6 0 1 0 0 0ZM6.8 0A1.6 1.6 0 1 0 10 0A1.6 1.6 0 1 0 6.8 0Z" fill="none" stroke-width="1" stroke="url(#upS-key)"/>
+            <path d="M0 0A6 6 0 1 0 12 0A6 6 0 1 0 0 0ZM6.8 0A1.6 1.6 0 1 0 10 0A1.6 1.6 0 1 0 6.8 0Z" fill-rule="evenodd" fill="url(#upS-key)"/>
+          </g>
+        </g>
+      </g>
+      <g transform="translate(15.5 12.5) rotate(-45)">
+        <path d="M-0.765 1.8Q-0.765 1.8 -0.765 1.8L-11.8 1.8Q-12.4 1.8 -12.4 1.2L-12.4 -1.2Q-12.4 -1.8 -11.8 -1.8L-0.765 -1.8Q-0.765 -1.8 -0.765 -1.8A7 7 0 0 0 -0.765 1.8ZM-12.4 -4.3Q-12.4 -4.8 -11.9 -4.8L-9.9 -4.8Q-9.4 -4.8 -9.4 -4.3L-9.4 -1Q-9.4 -1 -9.4 -1L-12.4 -1Q-12.4 -1 -12.4 -1ZM-7.8 -3.5Q-7.8 -4 -7.3 -4L-5.9 -4Q-5.4 -4 -5.4 -3.5L-5.4 -1Q-5.4 -1 -5.4 -1L-7.8 -1Q-7.8 -1 -7.8 -1Z" mask="url(#ol-key-0)" fill="none" stroke-width="2" stroke="#3d5ad2"/>
+        <path d="M0 0A6 6 0 1 0 12 0A6 6 0 1 0 0 0ZM6.8 0A1.6 1.6 0 1 0 10 0A1.6 1.6 0 1 0 6.8 0Z" fill-rule="evenodd" mask="url(#ol-key-1)" fill="none" stroke-width="2" stroke="#3d5ad2"/>
+      </g>
+    </g>
+  </g>
+  <g transform="translate(22.6 18.4)">
+    <circle r="5" fill="#233dbb"/>
+    <path d="M-2.255 -0.821A2.4 2.4 0 0 1 1.543 -1.839M2.255 0.821A2.4 2.4 0 0 1 -1.543 1.839" fill="none" stroke-width="1.6" stroke-linecap="round" stroke="#FFFFFF"/>
+    <path d="M2.185 -2.605Q2.507 -2.988 2.595 -2.495L2.833 -1.174Q2.922 -0.681 2.422 -0.683L1.079 -0.688Q0.579 -0.689 0.9 -1.072ZM-2.185 2.605Q-2.507 2.988 -2.595 2.495L-2.833 1.174Q-2.922 0.681 -2.422 0.683L-1.079 0.688Q-0.579 0.689 -0.9 1.072Z" fill="#FFFFFF"/>
   </g>
 </svg>

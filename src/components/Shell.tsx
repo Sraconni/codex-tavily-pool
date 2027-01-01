@@ -31,9 +31,15 @@ export function TitleBar({ manager, prefs }: { manager: Manager; prefs: Preferen
   return (
     <header className="titlebar" data-tauri-drag-region>
       <div className="brand" data-tauri-drag-region>
-        <span className="app-mark">
-          <Icon icon={K.Layers} size={15} trigger="hover" />
-        </span>
+        <Icon
+          icon={K.KeyRoundSync}
+          className="app-mark"
+          size={22}
+          variant="soft"
+          color="#496bfa"
+          badgeColor="#233dbb"
+          trigger="hover"
+        />
         <strong data-tauri-drag-region>codex-tavily-pool</strong>
       </div>
       <IconButton

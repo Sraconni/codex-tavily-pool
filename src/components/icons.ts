@@ -1,5 +1,5 @@
 // Use per-icon entry points so Vite does not traverse the full catalog in development.
-export { default as Layers } from "kubai-icons-react/line/icons/layers";
+export { default as KeyRoundSync } from "kubai-icons-react/icons/key-round-sync";
 export { default as KeyRound } from "kubai-icons-react/line/icons/key-round";
 export { default as ChartBar } from "kubai-icons-react/line/icons/chart-bar";
 export { default as Server } from "kubai-icons-react/line/icons/server";

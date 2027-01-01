@@ -250,15 +250,6 @@
   font-size: 12px;
   font-weight: 550;
 }
-.app-mark {
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 6px;
-  color: white;
-  background: linear-gradient(145deg, #7093ff, #3154d7);
-}
 .titlebar > button {
   width: 30px;
   color: var(--muted);

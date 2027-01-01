@@ -1,4 +1,4 @@
-Kubai Icons (kubai-icons-react and Layers artwork)
+Kubai Icons (kubai-icons-react and key-round-sync artwork)
 kubai-icons 0.40.0 (npm)
 kubai-icons-react 0.40.0 (npm)
 https://github.com/kubai087/kubai-icons

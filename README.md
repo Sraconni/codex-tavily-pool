@@ -4,21 +4,32 @@
 <h1 align="center">codex-tavily-pool</h1>
 <p align="center">Rotate Tavily API keys in Codex through one local MCP server.</p>
 <p align="center">
-  <a href="https://github.com/Sraconni/codex-tavily-pool/releases"><img alt="Windows x64 releases" src="https://img.shields.io/badge/Windows_x64-Releases-4565D8?style=flat-square&amp;logo=github&amp;logoColor=white"></a>
+  <a href="https://github.com/Sraconni/codex-tavily-pool/releases/latest"><img alt="Latest Windows x64 release" src="https://img.shields.io/github/v/release/Sraconni/codex-tavily-pool?style=flat-square&amp;label=Windows%20x64&amp;color=4565D8&amp;logo=github&amp;logoColor=white"></a>
   <a href="LICENSE"><img alt="GPL-3.0" src="https://img.shields.io/badge/License-GPL--3.0-4565D8?style=flat-square"></a>
 </p>
 
 Each search uses the next enabled key. Check credits, see the rotation order and replace keys without restarting Codex.
 
+![Key pool showing remaining credits, the next key for search, and calls by tool for the selected key](assets/screenshots/key-pool.png)
+
 ## Quick start
 
-On Windows 10 or 11 (x64), install [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/) if needed. Check [Releases](https://github.com/Sraconni/codex-tavily-pool/releases) for `codex-tavily-pool.exe` or build it from source below.
+Download [`codex-tavily-pool.exe`](https://github.com/Sraconni/codex-tavily-pool/releases/latest/download/codex-tavily-pool.exe) for Windows 10 or 11 (x64). Install [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/) if needed.
 
 1. **Skills** — Install and update Tavily’s official skills from GitHub.
 2. **MCP server** — Connect Codex to Tavily without editing configuration files.
 3. **Key pool** — Add or import [Tavily API keys](https://app.tavily.com/) into an encrypted local vault.
 
 Restart Codex once after setup. It starts the server on demand, so you can close the manager.
+
+![Local MCP server enabled with five tools and all six official Tavily skills installed](assets/screenshots/mcp-and-skills.png)
+
+<details>
+<summary><b>Usage in dark mode</b></summary>
+
+![Usage in dark mode showing call counts by tool and API key](assets/screenshots/usage-dark.png)
+
+</details>
 
 <details>
 <summary><b>Import multiple keys</b></summary>
