@@ -7,7 +7,7 @@ import { Icon, PageHeader, Switch, Tip } from "./ui/core";
 import * as K from "./icons";
 
 const destinations = {
-  app: { name: "codex-tavily-pool", url: "https://github.com/Sraconni/codex-tavily-pool" },
+  app: { name: "Research Switch", url: "https://github.com/Sraconni/research-switch" },
   icons: { name: "Kubai Icons", url: "https://github.com/kubai087/kubai-icons" },
   website: { name: "Kubai Icons", url: "https://icons.kubai.design/" },
 } as const;
@@ -91,7 +91,7 @@ export function Settings({ manager: m, prefs }: { manager: Manager; prefs: Prefe
       <section className="appearance" aria-labelledby="appearance-title">
         <div className="setting-row">
           <span>{t.language}</span>
-          <div className="theme-options" role="group" aria-label={t.language}>
+          <div className="theme-options segmented" role="group" aria-label={t.language}>
             {(
               [
                 ["zh-CN", "简体中文"],
@@ -111,7 +111,7 @@ export function Settings({ manager: m, prefs }: { manager: Manager; prefs: Prefe
         </div>
         <div className="setting-row">
           <span>{t.theme}</span>
-          <div className="theme-options" role="group" aria-label={t.theme}>
+          <div className="theme-options segmented" role="group" aria-label={t.theme}>
             {(
               [
                 ["system", t.system, K.Monitor],
@@ -162,19 +162,32 @@ export function Settings({ manager: m, prefs }: { manager: Manager; prefs: Prefe
         </div>
         <div className="setting-row">
           <div>
-            <strong>{t.codexSettings}</strong>
+            <strong>{t.clientSettings}</strong>
             <p className="selectable">{m.info?.codex || t.checkSettings}</p>
           </div>
           <button
             type="button"
             className="settings-link"
             data-kubai-trigger=""
-            onClick={() => m.setPage("mcp")}
+            onClick={() => m.setPage("clients")}
           >
-            {t.manageMcp}
+            {t.viewClients}
             <Icon icon={K.ChevronRight} size={15} trigger="parent" aria-hidden="true" />
           </button>
         </div>
+        {m.legacy && (
+          <div className="setting-row">
+            <strong>codex-tavily-pool</strong>
+            {m.legacy === "available" || m.legacy === "resume" ? (
+              <button className="settings-link" disabled={!!m.setupAction} onClick={m.offerUpgrade}>
+                {m.legacy === "resume" ? t.resumeUpgrade : t.upgradeAccept}
+                <Icon icon={K.ChevronRight} size={15} aria-hidden="true" />
+              </button>
+            ) : (
+              <p>{m.legacy === "conflict" ? t.upgradeConflict : t.upgradeInvalid}</p>
+            )}
+          </div>
+        )}
       </section>
       <ProjectSection project="app" manager={m} />
       <ProjectSection project="icons" manager={m} />

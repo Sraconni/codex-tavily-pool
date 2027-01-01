@@ -1,18 +1,22 @@
+import { ProviderPicker } from "./ProviderPicker";
 import { useLocale } from "@/i18n";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useState } from "react";
 import type { Manager, Page } from "@/hooks/useManager";
 import type { Preferences } from "@/hooks/usePreferences";
 import { cn, duration } from "@/lib/utils";
+import { providers, services } from "@/lib/api";
 import { mcpState } from "@/lib/pool";
 import { Icon, IconButton, Button, Tip } from "./ui/core";
 import * as K from "./icons";
+import { ProviderMark } from "./ProviderMark";
 
 const icons = {
   pool: K.KeyRound,
   statistics: K.ChartBar,
   mcp: K.Server,
   skills: K.Puzzle,
+  clients: K.Monitor,
   settings: K.Settings,
 } as const;
 
@@ -40,7 +44,7 @@ export function TitleBar({ manager, prefs }: { manager: Manager; prefs: Preferen
           badgeColor="#233dbb"
           trigger="hover"
         />
-        <strong data-tauri-drag-region>codex-tavily-pool</strong>
+        <strong data-tauri-drag-region>Research Switch</strong>
       </div>
       <IconButton
         label={prefs.rail ? t.expand : t.collapse}
@@ -71,17 +75,19 @@ export function TitleBar({ manager, prefs }: { manager: Manager; prefs: Preferen
 
 export function Sidebar({ manager: m, prefs }: { manager: Manager; prefs: Preferences }) {
   const t = useLocale();
+  const components = m.service.pages.filter((page) => page === "mcp" || page === "skills");
   const nav = (page: Page) => {
     const label = t[page],
       icon = icons[page];
     const state = m.info && page === "mcp" ? mcpState(m.info) : undefined;
     return (
-      <Tip text={prefs.rail || prefs.compact ? label : ""} side="right">
+      <Tip key={page} text={prefs.rail || prefs.compact ? label : ""} side="right">
         <button
           className="nav-item"
           data-kubai-trigger=""
           aria-current={page === m.page ? "page" : undefined}
           aria-label={label}
+          disabled={m.navigationLocked}
           onClick={() => m.setPage(page)}
         >
           <Icon icon={icon} size={16} trigger="parent" />
@@ -89,23 +95,30 @@ export function Sidebar({ manager: m, prefs }: { manager: Manager; prefs: Prefer
           {state && state.tone !== "muted" && (
             <i aria-label={t[state.label]} className={cn("ml-auto status-dot", state.tone)} />
           )}
-          {page === "skills" && m.info?.owned && <small>{m.info.manual}</small>}
+          {page === "skills" && m.info?.owned && <small>{m.info.present.length}</small>}
         </button>
       </Tip>
     );
   };
   return (
     <nav aria-label={t.navigation} className="sidebar">
+      <ProviderPicker
+        items={providers.map((id) => ({ id, name: services[id].name, mark: <ProviderMark id={id} /> }))}
+        value={m.provider}
+        select={m.selectProvider}
+        compact={prefs.rail || prefs.compact}
+        disabled={m.navigationLocked || m.working}
+      />
       <div className="nav-group">
         <h2>{t.workspace}</h2>
-        {nav("pool")}
-        {nav("statistics")}
+        {m.service.pages.filter((page) => page === "pool" || page === "statistics").map(nav)}
       </div>
-      <div className="nav-group">
-        <h2>{t.components}</h2>
-        {nav("mcp")}
-        {nav("skills")}
-      </div>
+      {components.length > 0 && (
+        <div className="nav-group">
+          <h2>{t.components}</h2>
+          {components.map(nav)}
+        </div>
+      )}
       <div className="grow" />
       <Tip side="right" text={t.encryptedHint}>
         <div className="privacy">
@@ -113,6 +126,7 @@ export function Sidebar({ manager: m, prefs }: { manager: Manager; prefs: Prefer
           <span>{t.encrypted}</span>
         </div>
       </Tip>
+      {nav("clients")}
       {nav("settings")}
     </nav>
   );

@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useState } from "react";
 import type { Language } from "@/i18n";
 
 type Theme = "system" | "light" | "dark";
-const key = "tavily-pool-appearance";
+const key = "research-switch-appearance";
 type Options = { language: Language; theme: Theme; motion: boolean; rail: boolean };
 
 function restore(): Options {

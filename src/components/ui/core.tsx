@@ -327,7 +327,13 @@ export function Avatar({
   );
 }
 
-export function PageHeader({ children, title }: { children?: ReactNode; title: string }) {
+export function PageHeader({
+  children,
+  title,
+}: {
+  children?: ReactNode;
+  title: string;
+}) {
   return (
     <header className="page-header">
       <h1>{title}</h1>

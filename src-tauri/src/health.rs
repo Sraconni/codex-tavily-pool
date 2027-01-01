@@ -1,16 +1,28 @@
-//! Only slot numbers, channel identifiers and random pool IDs cross the SQLite boundary.
-use crate::storage::{now, regular, Result, Store};
+//! Stable random record IDs keep usage and pauses attached to a key across edits.
+use crate::provider::Provider;
+use crate::storage::{digest, now, regular, Result, Store};
 use crate::vault::Entry;
 use rusqlite::{params, Connection, OpenFlags, Transaction};
-use std::time::Duration;
+use serde::Serialize;
+use std::{collections::HashMap, time::Duration};
 
-pub const CHANNELS: [&str; 5] = ["search", "extract", "map", "crawl", "research"];
 pub const BUSY: &str = "无法读取最新轮询统计。请关闭占用统计文件的程序后重试。";
 pub const DB: &str = "health.sqlite3";
 
-#[derive(Default)]
+#[derive(Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Activity {
+    pub last_used: i64,
+    pub last_status: String,
+    pub known_cost: f64,
+    pub priced: i64,
+}
+
 pub struct Health {
-    cursor: [usize; 5],
+    channels: &'static [&'static str],
+    cursor: Vec<usize>,
+    pub activity: HashMap<String, Activity>,
+    team_pauses: HashMap<String, (i64, String)>,
     pub global_until: i64,
     pub global_reason: String,
 }
@@ -22,6 +34,7 @@ pub fn reason(tag: &str) -> &str {
         | "plan or unconfirmed limit"
         | "paygo cap"
         | "rate limit"
+        | "team limit"
         | "service unavailable" => tag,
         _ => "cooldown",
     }
@@ -29,8 +42,12 @@ pub fn reason(tag: &str) -> &str {
 
 impl Store {
     pub fn database(&self, write: bool) -> Result<Connection> {
+        self.validate_path()?;
         let path = self.root.join(DB);
         regular(&path)?;
+        for suffix in ["-wal", "-shm", "-journal"] {
+            regular(&self.root.join(format!("{DB}{suffix}")))?;
+        }
         let flags = if write {
             OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE
         } else {
@@ -47,114 +64,231 @@ impl Store {
 }
 
 pub fn schema(tx: &Transaction<'_>) -> rusqlite::Result<()> {
-    tx.execute_batch(
-        "CREATE TABLE IF NOT EXISTS pauses (pool TEXT, slot INTEGER, until REAL, tag TEXT, PRIMARY KEY(pool,slot));
-         CREATE TABLE IF NOT EXISTS turns (pool TEXT, channel TEXT, position INTEGER, PRIMARY KEY(pool,channel));
-         CREATE TABLE IF NOT EXISTS counts (pool TEXT, channel TEXT, slot INTEGER, calls INTEGER, PRIMARY KEY(pool,channel,slot));"
-    )
+    tx.execute_batch(include_str!("../../mcp/health.sql"))
 }
 
 impl Health {
-    pub fn read(tx: &Transaction<'_>, id: &str, entries: &mut [Entry]) -> rusqlite::Result<Self> {
-        let mut state = Self::default();
-        let mut live: Vec<_> = entries.iter_mut().filter(|k| k.enabled).collect();
-        for k in &mut live {
-            k.calls = [0; 5];
-            k.until = 0;
-            k.reason.clear();
+    pub fn empty(provider: Provider) -> Self {
+        let channels = provider.channels();
+        Self {
+            channels,
+            cursor: vec![0; channels.len()],
+            activity: HashMap::new(),
+            team_pauses: HashMap::new(),
+            global_until: 0,
+            global_reason: String::new(),
         }
-        let mut stmt = tx.prepare("SELECT channel,slot,calls FROM counts WHERE pool=?")?;
+    }
+
+    pub fn read(
+        tx: &Transaction<'_>,
+        provider: Provider,
+        id: &str,
+        entries: &mut [Entry],
+    ) -> rusqlite::Result<Self> {
+        let mut state = Self::empty(provider);
+        let channels = state.channels;
+        let mut stmt =
+            tx.prepare("SELECT last_used,last_status,cost_nanos,priced FROM activity WHERE rid=?")?;
+        for key in entries.iter_mut() {
+            let mut rows = stmt.query([&key.id])?;
+            if let Some(row) = rows.next()? {
+                let status: String = row.get(1)?;
+                state.activity.insert(
+                    key.id.clone(),
+                    Activity {
+                        last_used: row.get::<_, i64>(0)?.max(0),
+                        last_status: match status.as_str() {
+                            "pending" if row.get::<_, i64>(0)? < now() - 310 => {
+                                "unavailable".into()
+                            }
+                            "ok" | "partial" | "auth" | "budget" | "rate" | "denied"
+                            | "bad_input" | "unavailable" | "pending" => status,
+                            _ => String::new(),
+                        },
+                        known_cost: row.get::<_, i64>(2)?.max(0) as f64 / 1e9,
+                        priced: row.get::<_, i64>(3)?.max(0),
+                    },
+                );
+            }
+        }
+        if provider == Provider::Exa {
+            let mut stmt = tx.prepare("SELECT team,until,tag FROM team_pauses WHERE until>?")?;
+            let mut rows = stmt.query([now()])?;
+            while let Some(row) = rows.next()? {
+                state.team_pauses.insert(
+                    row.get(0)?,
+                    (
+                        row.get::<_, f64>(1)?.ceil() as i64,
+                        reason(&row.get::<_, String>(2)?).to_string(),
+                    ),
+                );
+            }
+        }
+        let by_id: HashMap<_, _> = entries
+            .iter()
+            .enumerate()
+            .map(|(index, k)| (k.id.clone(), index))
+            .collect();
+        let mut stmt = tx.prepare("SELECT channel,rid,calls FROM counts WHERE pool=?")?;
         let mut rows = stmt.query([id])?;
         while let Some(row) = rows.next()? {
             let channel: String = row.get(0)?;
-            if let (Some(c), Some(k)) = (
-                CHANNELS.iter().position(|x| *x == channel),
-                live.get_mut(row.get::<_, i64>(1)? as usize),
+            if let (Some(c), Some(&index)) = (
+                channels.iter().position(|x| *x == channel),
+                by_id.get(&row.get::<_, String>(1)?),
             ) {
-                k.calls[c] = row.get::<_, i64>(2)?.max(0);
+                entries[index].calls[c] = row.get::<_, i64>(2)?.max(0);
             }
         }
-        let mut stmt = tx.prepare("SELECT channel,position FROM turns WHERE pool=?")?;
+        let mut stmt = tx.prepare("SELECT channel,rid FROM turns WHERE pool=?")?;
         let mut rows = stmt.query([id])?;
         while let Some(row) = rows.next()? {
             let channel: String = row.get(0)?;
-            if let Some(c) = CHANNELS.iter().position(|x| *x == channel) {
-                state.cursor[c] = row.get::<_, i64>(1)?.max(0) as usize % live.len().max(1);
+            let rid: String = row.get(1)?;
+            if let Some(c) = channels.iter().position(|x| *x == channel) {
+                state.cursor[c] = entries
+                    .iter()
+                    .filter(|k| k.enabled)
+                    .position(|k| k.id == rid)
+                    .unwrap_or(0);
             }
         }
-        let mut stmt = tx.prepare("SELECT slot,until,tag FROM pauses WHERE pool=?")?;
-        let mut rows = stmt.query([id])?;
+        let mut stmt = tx.prepare("SELECT rid,until,tag FROM pauses WHERE pool=? AND until>?")?;
+        let mut rows = stmt.query(params![id, now()])?;
         while let Some(row) = rows.next()? {
-            let slot: i64 = row.get(0)?;
+            let rid: String = row.get(0)?;
             let until = row.get::<_, f64>(1)?.ceil() as i64;
-            if until <= now() {
-                continue;
-            }
             let tag = reason(&row.get::<_, String>(2)?).to_owned();
-            if slot == -1 {
+            if rid == "*" {
                 state.global_until = until;
                 state.global_reason = tag;
-            } else if let Some(k) = live.get_mut(slot as usize) {
-                k.until = until;
-                k.reason = tag;
+            } else if let Some(&index) = by_id.get(&rid) {
+                entries[index].until = until;
+                entries[index].reason = tag;
             }
         }
         Ok(state)
     }
 
-    pub fn next(&self, entries: &[Entry]) -> [Option<String>; 5] {
-        let live: Vec<_> = entries.iter().filter(|k| k.enabled).collect();
-        let instant = now();
-        self.cursor.map(|start| {
-            if self.global_until > instant {
-                return None;
+    // Team cooldowns live independently of the vault order and apply to newly
+    // added keys too. Never copy a team pause into a credential's health record.
+    pub fn effective_pause(&self, key: &Entry) -> (i64, String) {
+        if !self.team_pauses.is_empty() {
+            if let Some((until, reason)) = self.team_pauses.get(&digest(key.team.as_bytes())) {
+                if *until > key.until {
+                    return (*until, reason.clone());
+                }
             }
-            live.iter()
-                .cycle()
-                .skip(start)
-                .take(live.len())
-                .find(|k| k.until <= instant)
-                .map(|k| k.id.clone())
-        })
+        }
+        (key.until, key.reason.clone())
     }
 
-    // Preserve the next surviving key for each independent cursor. Previous
-    // namespaces remain valid for any MCP call that already loaded an older vault.
-    pub fn transfer(
+    pub fn next(&self, entries: &[Entry]) -> Vec<Option<String>> {
+        let live: Vec<_> = entries.iter().filter(|k| k.enabled).collect();
+        let instant = now();
+        self.cursor
+            .iter()
+            .map(|&start| {
+                if self.global_until > instant {
+                    return None;
+                }
+                live.iter()
+                    .cycle()
+                    .skip(start)
+                    .take(live.len())
+                    .find(|k| self.effective_pause(k).0 <= instant)
+                    .map(|k| k.id.clone())
+            })
+            .collect()
+    }
+
+    pub fn set_next(
+        &self,
+        tx: &Transaction<'_>,
+        pool: &str,
+        entries: &[Entry],
+        channel: &str,
+        id: &str,
+    ) -> Result<()> {
+        if !self.channels.contains(&channel) || self.global_until > now() {
+            return Err("工具不可用或服务商正在冷却。".into());
+        }
+        if !entries
+            .iter()
+            .any(|k| k.enabled && k.id == id && self.effective_pause(k).0 <= now())
+        {
+            return Err("请先启用密钥并等待冷却结束。".into());
+        }
+        tx.execute(
+            "INSERT OR REPLACE INTO turns(pool,channel,rid) VALUES(?,?,?)",
+            params![pool, channel, id],
+        )
+        .map_err(|_| BUSY)?;
+        Ok(())
+    }
+
+    // Preserve the next surviving key, including when the user disables or
+    // removes the one a tool was about to use. In-flight calls retain their ID.
+    pub fn reconcile(
         &self,
         tx: &Transaction<'_>,
         pool: &str,
         before: &[Entry],
         after: &[Entry],
     ) -> rusqlite::Result<()> {
+        for old in before
+            .iter()
+            .filter(|old| !after.iter().any(|k| k.id == old.id))
+        {
+            tx.execute("DELETE FROM activity WHERE rid=?", [&old.id])?;
+            tx.execute(
+                "DELETE FROM counts WHERE pool=? AND rid=?",
+                params![pool, old.id],
+            )?;
+            tx.execute(
+                "DELETE FROM pauses WHERE pool=? AND rid=?",
+                params![pool, old.id],
+            )?;
+        }
         let old: Vec<_> = before.iter().filter(|k| k.enabled).collect();
-        let live: Vec<_> = after.iter().filter(|k| k.enabled).collect();
-        let mut pause = tx.prepare("INSERT INTO pauses VALUES(?,?,?,?)")?;
-        if self.global_until > now() {
-            pause.execute(params![pool, -1, self.global_until, self.global_reason])?;
+        // A rename alone must not change the underlying turn when a pause expires.
+        if old
+            .iter()
+            .map(|k| &k.id)
+            .eq(after.iter().filter(|k| k.enabled).map(|k| &k.id))
+        {
+            return Ok(());
         }
-        let mut count = tx.prepare("INSERT INTO counts VALUES(?,?,?,?)")?;
-        for (slot, key) in live.iter().enumerate() {
-            let slot = slot as i64;
-            if key.until > now() {
-                pause.execute(params![pool, slot, key.until, key.reason])?;
-            }
-            for (c, channel) in CHANNELS.iter().enumerate() {
-                if key.calls[c] > 0 {
-                    count.execute(params![pool, channel, slot, key.calls[c]])?;
-                }
-            }
-        }
-        let mut turn = tx.prepare("INSERT INTO turns VALUES(?,?,?)")?;
-        for (c, channel) in CHANNELS.iter().enumerate() {
-            let next = old
+        let instant = now();
+        let mut turn = tx.prepare("INSERT OR REPLACE INTO turns VALUES(?,?,?)")?;
+        for (c, channel) in self.channels.iter().enumerate() {
+            // A saved pointer can be cooling down. Keep the visible next key,
+            // then fall back to the stored order when none are currently usable.
+            let mut survivors = old
                 .iter()
                 .cycle()
                 .skip(self.cursor[c])
                 .take(old.len())
-                .find_map(|key| live.iter().position(|x| x.id == key.id))
-                .unwrap_or(0);
-            turn.execute(params![pool, channel, next as i64])?;
+                .filter_map(|previous| after.iter().find(|k| k.enabled && k.id == previous.id));
+            let visible = if self.global_until <= instant {
+                survivors
+                    .clone()
+                    .find(|k| self.effective_pause(k).0 <= instant)
+            } else {
+                None
+            };
+            let next = visible
+                .or_else(|| survivors.next())
+                .or_else(|| after.iter().find(|k| k.enabled));
+            if let Some(k) = next {
+                turn.execute(params![pool, channel, k.id])?;
+            } else {
+                tx.execute(
+                    "DELETE FROM turns WHERE pool=? AND channel=?",
+                    params![pool, channel],
+                )?;
+            }
         }
         Ok(())
     }

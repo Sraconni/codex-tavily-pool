@@ -1,11 +1,16 @@
 # Reviewed Windows x64 dependency licenses. See .github/scripts/licenses.py.
 # Graph hashes include build tools, optional dependencies and other platforms.
-Cargo.lock ed9cd0a7b1804bee16a4521416688095bc39472528914735802ca1e01e099fd2
-package-lock.json e722b1790a49a3f1fb1e2b084d2d116c54a125140b972cabe5f5cc93b156ab59
-THIRD-PARTY-NOTICES.txt ec41f665bad7014bda8d9e73012d0cf37dfca00344c05a27a99a6734611bf238
+Cargo.lock 63fd91dd357b5be3aa630981b2af1eb0af20cf5f3916314c8e96700a12d366b9
+package-lock.json 64dede08648e4644c228a552bd7a4759f536a0bef87b385a3fe7d1ccbaa51fb6
+THIRD-PARTY-NOTICES.txt ae82ad0bcbccedfd78987020b16c6cb118533f6ce723a6abd3c0f8137fed9aa8
 vendor/python.zip 90b4e5b9898b72d744650524bff92377c367f44bd5fbd09e3148656c080ad907
 vendor/tomlkit.whl c89c649d79ee40629a9fda55f8ace8c6a1b42deb912b2a8fd8d942ddadb606b0
 vendor/skills.zip 59ab6efc7dc9a4c4e03310e56cbc1906f1ad39e77bee7f5e8db124ed9d6f2158
+src/assets/providers/exa-logomark-blue.svg df218d571607bf11e87cec3f886a48984f85a1ab455f9ccafa4b7d884100fba4
+src/assets/providers/exa-logomark-white.svg dd513c074073cea14161021369c3eaba164c2124053b492ef91a4f3e37a3f263
+src/assets/providers/tavily-mark-black.svg 320ef37b5a13331bee4d756c6aed45422e61e73a02816ac3a4768815f6ed5153
+src/assets/providers/tavily-mark-offwhite.svg ff1dbb5a01fb6c3cf73229d55d2b86ad5554977ff4f62f1c967d3317699e5572
+mcp/exa-source.md 386e94c1d1a85210b7869ae437321c6627cecf321403741596806daadef3e2a8
 
 # Windows normal dependencies
 aho-corasick-1.1.5 (Cargo) | Unlicense OR MIT
@@ -212,6 +217,7 @@ zopfli-0.8.4 (Cargo) | Apache-2.0
 @radix-ui/react-focus-scope 1.4.1 (npm) | MIT
 @radix-ui/react-id 1.1.9 (npm) | MIT
 @radix-ui/react-menu 2.3.3 (npm) | MIT
+@radix-ui/react-popover 1.5.1 (npm) | MIT
 @radix-ui/react-popper 1.5.3 (npm) | MIT
 @radix-ui/react-portal 1.3.3 (npm) | MIT
 @radix-ui/react-presence 1.1.17 (npm) | MIT
@@ -220,6 +226,7 @@ zopfli-0.8.4 (Cargo) | Apache-2.0
 @radix-ui/react-select 2.5.3 (npm) | MIT
 @radix-ui/react-slot 1.5.6 (npm) | MIT
 @radix-ui/react-switch 1.4.8 (npm) | MIT
+@radix-ui/react-tabs 1.2.8 (npm) | MIT
 @radix-ui/react-tooltip 1.5.3 (npm) | MIT
 @radix-ui/react-use-callback-ref 1.1.9 (npm) | MIT
 @radix-ui/react-use-controllable-state 1.3.6 (npm) | MIT
@@ -366,13 +373,11 @@ node_modules/@radix-ui/react-menubar 1.3.3 | MIT
 node_modules/@radix-ui/react-navigation-menu 1.4.8 | MIT
 node_modules/@radix-ui/react-one-time-password-field 0.3.1 | MIT
 node_modules/@radix-ui/react-password-toggle-field 0.2.8 | MIT
-node_modules/@radix-ui/react-popover 1.5.1 | MIT
 node_modules/@radix-ui/react-progress 1.2.7 | MIT
 node_modules/@radix-ui/react-radio-group 1.5.8 | MIT
 node_modules/@radix-ui/react-scroll-area 1.4.7 | MIT
 node_modules/@radix-ui/react-separator 1.2.6 | MIT
 node_modules/@radix-ui/react-slider 1.7.3 | MIT
-node_modules/@radix-ui/react-tabs 1.2.8 | MIT
 node_modules/@radix-ui/react-toast 1.3.8 | MIT
 node_modules/@radix-ui/react-toggle 1.2.7 | MIT
 node_modules/@radix-ui/react-toggle-group 1.2.8 | MIT

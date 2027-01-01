@@ -22,8 +22,7 @@
   min-width: 0;
 }
 .component-info p,
-.setting-row p,
-.footnote {
+.setting-row p {
   font-size: 12px;
   line-height: 1.55;
   color: var(--muted);
@@ -53,15 +52,16 @@
   font-size: 15px;
   line-height: 19px;
 }
-.component-card .setting-row {
-  margin-top: 13px;
-  padding-top: 12px;
-  border-top: 1px solid var(--fine);
+.client-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 5px;
+  font-size: 12px;
+  color: var(--muted);
 }
-.component-card .setting-row strong {
-  display: block;
-  font-size: 14px;
-  line-height: 19px;
+.client-link:is(:hover, :focus-visible) {
+  color: var(--blue);
 }
 .inventory-list {
   border-block: 1px solid var(--line);
@@ -100,11 +100,61 @@
   color: var(--muted);
   line-height: 17px;
 }
-.footnote {
-  margin-top: 16px;
-  line-height: 1.6;
+.inventory.skill-row {
+  cursor: help;
 }
-
+.skill-row:focus-visible {
+  outline-offset: -2px;
+  border-radius: 6px;
+}
+.setup > .note,
+.clients [role="tabpanel"] > .note {
+  margin-top: 15px;
+}
+.client-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 19px 0 7px;
+  min-height: 32px;
+}
+.client-heading h2 {
+  font-size: 13.5px;
+}
+.client-heading button {
+  margin-left: auto;
+}
+.provider-connection {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 16px 8px;
+  flex-wrap: wrap;
+}
+.provider-connection h2 {
+  font-size: 14px;
+}
+.provider-connection + .provider-connection {
+  border-top: 1px solid var(--fine);
+}
+.provider-connection .action-row {
+  margin-left: auto;
+}
+.clients [role="tabpanel"]:focus-visible {
+  outline-offset: 4px;
+}
+.preference-card h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+}
+.preference-card h2 svg {
+  color: var(--muted);
+}
+.preference-card .note {
+  margin-top: 10px;
+}
 /* Settings */
 .settings .subheading {
   margin: 17px 0 8px;
@@ -140,7 +190,7 @@
 .settings .appearance p {
   font-weight: 400;
 }
-.settings .theme-options {
+.segmented {
   background: var(--panel);
   display: flex;
   align-items: center;
@@ -149,7 +199,7 @@
   padding: 3px;
   border-radius: 8px;
 }
-.settings .theme-options button {
+.segmented button {
   border: 1px solid transparent;
   border-radius: 6px;
   color: var(--muted);
@@ -163,10 +213,14 @@
   gap: 5px;
   white-space: nowrap;
 }
-.settings .theme-options button:hover {
+.segmented button:hover:enabled {
   background: var(--hover);
 }
-.settings .theme-options button[aria-pressed="true"] {
+.segmented button:disabled {
+  opacity: 0.5;
+}
+.segmented button[aria-pressed="true"],
+.segmented button[aria-selected="true"] {
   background: var(--surface);
   color: var(--text);
   font-weight: 600;
@@ -248,6 +302,11 @@
 }
 
 /* Usage */
+.usage-total .stat-price {
+  color: var(--secondary);
+  padding-left: 14px;
+  border-left: 1px solid var(--line);
+}
 .usage-total {
   display: flex;
   gap: 10px;
@@ -476,6 +535,13 @@
   margin: 16px 0 5px;
   color: var(--text);
 }
+.help-list ol {
+  list-style: decimal;
+  padding-inline-start: 1.4em;
+}
+.help-list li + li {
+  margin-top: 3px;
+}
 .shortcuts {
   display: flex;
   align-items: center;
@@ -519,11 +585,12 @@
   }
 }
 @container (max-width: 525px) {
+  .clients .page-header,
   .settings .project-row,
   .settings .appearance .setting-row {
     flex-wrap: wrap;
   }
-  .settings .theme-options button {
+  .segmented button {
     padding-inline: 7px;
   }
   .component-card {
@@ -539,6 +606,9 @@
   }
   .inventory .description {
     grid-area: 2 / 2 / 3 / -1;
+  }
+  .tool-row code {
+    text-align: right;
   }
   .per-key th button {
     flex-wrap: wrap;
@@ -563,7 +633,7 @@
   .settings .settings-link {
     padding-inline: 1px;
   }
-  .settings .theme-options svg {
+  .segmented svg {
     display: none;
   }
 }

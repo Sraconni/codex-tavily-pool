@@ -7,6 +7,11 @@ export type Language = "zh-CN" | "en";
 
 function makeLocale(language: Language, copy: Dictionary) {
   const numbers = new Intl.NumberFormat(language, { maximumFractionDigits: 2 });
+  const usd = new Intl.NumberFormat(language, {
+    style: "currency",
+    currency: "USD",
+    maximumFractionDigits: 9,
+  });
   const clock = new Intl.DateTimeFormat(language, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   const day = new Intl.DateTimeFormat(language, {
     month: language === "en" ? "short" : "2-digit",
@@ -15,6 +20,7 @@ function makeLocale(language: Language, copy: Dictionary) {
   return {
     ...copy,
     number: numbers.format,
+    usd: usd.format,
     timestamp(time: number, short = false) {
       const date = new Date(time * 1000);
       if (!Number.isFinite(date.getTime())) return "—";

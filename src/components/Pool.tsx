@@ -12,7 +12,11 @@ import {
   keyState,
   mcpState,
   nextLabel,
+  rotation,
   quota,
+  skillState,
+  recentState,
+  looksLikeKey,
   type Filter,
 } from "@/lib/pool";
 import {
@@ -30,6 +34,7 @@ import {
 } from "./ui/core";
 import * as K from "./icons";
 import { Detail, Mask } from "./Detail";
+import { ToolChoice } from "./Rotation";
 
 export function Loading({ text }: { text: string }) {
   return (
@@ -58,8 +63,8 @@ export function VaultError({ manager: m }: { manager: Manager }) {
 function Welcome({ manager: m }: { manager: Manager }) {
   const t = useLocale();
   const info = m.info;
-  const hasSkills = info?.owned && info.manual === 6 && !info.market && !info.cleanup;
   const local = info && mcpState(info).tone === "green";
+  const hasSkills = info && local && skillState(info).tone === "green" && !info.disabledSkills.length;
   const step = (
     label: string,
     body: string,
@@ -93,7 +98,7 @@ function Welcome({ manager: m }: { manager: Manager }) {
             <div className="key-emblem">
               <Icon icon={K.KeyRound} trigger="hover" size={31} />
             </div>
-            <h2>{t.firstKey}</h2>
+            <h2>{t.firstKey(m.service.name)}</h2>
             <p>{t.firstKeyHelp}</p>
             <div className="flex justify-center gap-2.5">
               <Button disabled={m.working} onClick={() => m.open({ kind: "add" })}>
@@ -106,8 +111,8 @@ function Welcome({ manager: m }: { manager: Manager }) {
               </Button>
             </div>
             <div className="start-steps">
-              {step(t.officialSkills, hasSkills ? t.installedSix : t.getSix, K.Puzzle, hasSkills, "skills")}
               {step(t.localMcp, local ? t.onDemand : t.enableRotation, K.Server, local, "mcp")}
+              {step(t.skills, hasSkills ? t.installed : t.getGuides, K.Puzzle, hasSkills, "skills")}
             </div>
           </div>
         </div>
@@ -116,10 +121,17 @@ function Welcome({ manager: m }: { manager: Manager }) {
   );
 }
 
-function Summary({ data }: { data: Snapshot }) {
+function Summary({ data, manager }: { data: Snapshot; manager: Manager }) {
+  const index = manager.toolIndex;
+  const queue = rotation(data, index);
+  const order =
+    queue
+      .slice(0, 6)
+      .map((key) => key.name)
+      .join(" → ") + (queue.length > 6 ? " → …" : "");
   const t = useLocale();
   const count = data.keys.filter((k) => k.enabled).length;
-  const next = nextLabel(data, 0, t);
+  const next = nextLabel(data, index, t);
   return (
     <div className="summary" aria-live="polite">
       <div>
@@ -129,9 +141,11 @@ function Summary({ data }: { data: Snapshot }) {
         <span>{t.enabledCount}</span>
       </div>
       <div>
-        <span>{t.nextSearch}</span>
-        <Tip text={next}>
-          <strong className="next-text truncate">{next}</strong>
+        <ToolChoice manager={manager} data={data} />
+        <Tip text={order ? t.queueFor(t[data.channels[index]]) + " · " + order : next}>
+          <strong className="next-text truncate" tabIndex={0}>
+            {next}
+          </strong>
         </Tip>
       </div>
     </div>
@@ -154,12 +168,19 @@ function Tools({ manager: m, data }: { manager: Manager; data: Snapshot }) {
           <span>{t.importTxt}</span>
         </Button>
       </Tip>
-      <Tip text={t.checkAllHint}>
-        <Button variant="outline" aria-label={t.checkAll} disabled={m.working} onClick={() => void m.check()}>
-          <Icon icon={K.Activity} />
-          <span>{t.checkAll}</span>
-        </Button>
-      </Tip>
+      {m.service.usage && (
+        <Tip text={t.checkAllHint}>
+          <Button
+            variant="outline"
+            aria-label={t.checkAll}
+            disabled={m.working}
+            onClick={() => void m.check()}
+          >
+            <Icon icon={K.Activity} />
+            <span>{t.checkAll}</span>
+          </Button>
+        </Tip>
+      )}
       <Tip text={full ? t.full : t.addHint}>
         <Button aria-label={t.addKey} disabled={m.working || full} onClick={() => m.open({ kind: "add" })}>
           <Icon icon={K.Plus} size={18} />
@@ -190,7 +211,7 @@ function Filters({
   const t = useLocale();
   const last = Math.max(0, ...data.keys.map((k) => k.meter?.Time ?? 0));
   function changeQuery(value: string) {
-    if (/tvly-/i.test(value)) {
+    if (looksLikeKey(value)) {
       setQuery("");
       m.notify((copy) => copy.pasteHint, true);
       return;
@@ -198,7 +219,7 @@ function Filters({
     setQuery(value);
   }
   return (
-    <div className="toolbar">
+    <div className="toolbar search-toolbar">
       <label className="search-field">
         <input
           ref={searchRef}
@@ -211,7 +232,7 @@ function Filters({
           spellCheck={false}
           onChange={(e) => changeQuery(e.target.value)}
           onPaste={(e) => {
-            if (/tvly-/i.test(e.clipboardData.getData("text"))) {
+            if (looksLikeKey(e.clipboardData.getData("text"))) {
               e.preventDefault();
               changeQuery("tvly-");
             }
@@ -246,25 +267,29 @@ function Filters({
         <Select.Portal>
           <Select.Content className="menu" position="popper" sideOffset={5}>
             <Select.Viewport>
-              {filters.map((f) => (
-                <Select.Item key={f} value={f} className="menu-item">
-                  <Select.ItemText>{t[f]}</Select.ItemText>
-                  <Select.ItemIndicator className="ml-auto">
-                    <Icon icon={K.Check} size={15} />
-                  </Select.ItemIndicator>
-                </Select.Item>
-              ))}
+              {filters
+                .filter((f) => m.service.usage || (f !== "unchecked" && f !== "verified"))
+                .map((f) => (
+                  <Select.Item key={f} value={f} className="menu-item">
+                    <Select.ItemText>{t[f]}</Select.ItemText>
+                    <Select.ItemIndicator className="ml-auto">
+                      <Icon icon={K.Check} size={15} />
+                    </Select.ItemIndicator>
+                  </Select.Item>
+                ))}
             </Select.Viewport>
           </Select.Content>
         </Select.Portal>
       </Select.Root>
-      <div className="last-check">{last > 0 ? t.checkedAt(t.timestamp(last, true)) : t.neverChecked}</div>
+      <div className="grow" />
+      {m.service.usage && (
+        <div className="last-check">{last > 0 ? t.checkedAt(t.timestamp(last, true)) : t.neverChecked}</div>
+      )}
       <IconButton
         icon={K.RotateCw}
         label={t.refreshLocal}
         spin={m.refreshing}
         disabled={m.working}
-        className="refresh"
         onClick={() => void m.refresh(true)}
       />
     </div>
@@ -294,18 +319,67 @@ function QuotaCell({ row }: { row: KeyRow }) {
   );
 }
 
+function RecentCell({ row }: { row: KeyRow }) {
+  const t = useLocale();
+  const { lastUsed, lastStatus } = row.activity;
+  if (!lastUsed) return <span className="muted">{t.noCalls}</span>;
+  return (
+    <div className="latest-call">
+      <span>{t.timestamp(lastUsed, true)}</span>
+      <small>{lastStatus === "ok" ? t.success : t[recentState(lastStatus)]}</small>
+    </div>
+  );
+}
+
 function RowActions({ row, manager: m, onShow }: { row: KeyRow; manager: Manager; onShow: () => void }) {
   const t = useLocale();
+  const data = m.data!;
+  const index = data.keys.indexOf(row);
+  const tool = data.channels[m.toolIndex];
+  const canMove = !m.working && data.statsOnline;
+  const canSet =
+    canMove &&
+    row.enabled &&
+    row.until <= now() &&
+    data.globalUntil <= now() &&
+    data.next[m.toolIndex] !== row.id;
   return (
     <ActionMenu label={t.moreFor(row.name)}>
       <DropdownMenu.Item className="menu-item" onSelect={onShow}>
         <Icon icon={K.PanelRight} />
         {t.details}
       </DropdownMenu.Item>
-      <DropdownMenu.Item className="menu-item" disabled={m.working} onSelect={() => void m.check(row)}>
-        <Icon icon={K.Activity} />
-        {t.checkKey}
+      {m.service.usage && (
+        <DropdownMenu.Item className="menu-item" disabled={m.working} onSelect={() => void m.check(row)}>
+          <Icon icon={K.Activity} />
+          {t.checkKey}
+        </DropdownMenu.Item>
+      )}
+      <DropdownMenu.Item
+        className="menu-item"
+        disabled={!canSet}
+        onSelect={() => void m.change({ kind: "setNext", id: row.id, channel: tool })}
+      >
+        <Icon icon={K.Repeat} />
+        {t.useNext(t[tool])}
       </DropdownMenu.Item>
+      <DropdownMenu.Item
+        className="menu-item"
+        disabled={!canMove || index === 0}
+        onSelect={() => void m.change({ kind: "move", id: row.id, position: index - 1 })}
+      >
+        <Icon icon={K.ArrowDown} className="rotate-180" />
+        {t.moveUp}
+      </DropdownMenu.Item>
+      <DropdownMenu.Item
+        className="menu-item"
+        disabled={!canMove || index === data.keys.length - 1}
+        onSelect={() => void m.change({ kind: "move", id: row.id, position: index + 1 })}
+      >
+        <Icon icon={K.ArrowDown} />
+        {t.moveDown}
+      </DropdownMenu.Item>
+      <DropdownMenu.Separator className="menu-rule" />
       <DropdownMenu.Item
         className="menu-item"
         disabled={m.working}
@@ -346,7 +420,7 @@ function KeyTable({
       <thead>
         <tr>
           <th>{t.keyName}</th>
-          <th>{t.remaining}</th>
+          <th>{m.service.usage ? t.remaining : t.lastCall}</th>
           <th>{t.calls}</th>
           <th>{t.status}</th>
           <th>{t.enable}</th>
@@ -357,9 +431,11 @@ function KeyTable({
       </thead>
       <tbody>
         {rows.map((row) => {
-          const next = data.statsOnline && data.globalUntil <= now() && data.next[0] === row.id;
+          const next = data.statsOnline && data.globalUntil <= now() && data.next[m.toolIndex] === row.id;
           const checking = m.progress?.id === row.id && !m.progress.wait;
-          const status = checking ? ({ label: "checking", tone: "blue" } as const) : keyState(row);
+          const status = checking
+            ? ({ label: "checking", tone: "blue" } as const)
+            : keyState(row, now(), m.service.usage);
           return (
             <tr
               key={row.id}
@@ -377,7 +453,7 @@ function KeyTable({
                   data-kubai-trigger=""
                   aria-pressed={selected === row.id}
                   aria-label={t.keyLabel(row.name, row.suffix)}
-                  aria-description={next ? t.nextNote : undefined}
+                  aria-description={next ? t.nextNote(t[data.channels[m.toolIndex]]) : undefined}
                   onClick={() => select(row.id)}
                 >
                   <Avatar icon={K.KeyRound} tone={next ? "blue" : "muted"} />
@@ -387,14 +463,20 @@ function KeyTable({
                         <strong className="truncate">{row.name}</strong>
                       </Tip>
                     </span>
-                    <Mask row={row} compact />
+                    <Mask row={row} />
                   </span>
                 </button>
               </td>
+              <td>{m.service.usage ? <QuotaCell row={row} /> : <RecentCell row={row} />}</td>
               <td>
-                <QuotaCell row={row} />
+                {data.statsOnline ? (
+                  <Tip text={t.callsTotal(t.number(sum(row.calls)))}>
+                    <span>{t.number(row.calls[m.toolIndex])}</span>
+                  </Tip>
+                ) : (
+                  "—"
+                )}
               </td>
-              <td>{data.statsOnline ? t.number(sum(row.calls)) : "—"}</td>
               <td>
                 <Flag {...status} />
               </td>
@@ -437,15 +519,6 @@ function Warning({ data, manager }: { data: Snapshot; manager: Manager }) {
         </button>
       </Note>
     );
-  if (manager.info?.migrate)
-    return (
-      <Note tone="amber">
-        {t.oldServer}
-        <button className="text-link" onClick={() => manager.setPage("mcp")}>
-          {t.migrateServer}
-        </button>
-      </Note>
-    );
   if (manager.info && !manager.info.active)
     return (
       <Note>
@@ -477,10 +550,8 @@ export function Pool({ manager: mng }: { manager: Manager }) {
           searchRef.current?.focus();
           searchRef.current?.select();
         };
-        if (searchRef.current && getComputedStyle(searchRef.current).visibility === "hidden") {
-          setSelected(undefined);
-          requestAnimationFrame(focusSearch);
-        } else focusSearch();
+        if (list.current && getComputedStyle(list.current).visibility === "hidden") setSelected(undefined);
+        requestAnimationFrame(focusSearch);
       }
       if (event.key === "Escape" && !event.defaultPrevented) setSelected(undefined);
     };
@@ -514,7 +585,7 @@ export function Pool({ manager: mng }: { manager: Manager }) {
           <PageHeader title={t.pool}>
             <Tools manager={mng} data={data} />
           </PageHeader>
-          <Summary data={data} />
+          <Summary data={data} manager={mng} />
           <Warning data={data} manager={mng} />
           <Filters
             {...{ query, filter, searchRef, data }}

@@ -1,3 +1,45 @@
+Research Switch — third-party notices
+
+The provider marks identify supported services in the app. Research Switch
+is independent and has no sponsorship, endorsement or affiliation with
+Tavily or Exa. Each company retains all rights in its names and artwork.
+
+Tavily brand mark, original black and off-white SVGs
+https://www.tavily.com/brand
+https://www.tavily.com/logos/tavily-mark-black.svg
+https://www.tavily.com/logos/tavily-mark-offwhite.svg
+
+Exa logomark, original blue and white SVGs
+https://exa.ai/brand
+https://exa.imgix.net/site/brand/exa-logos.zip
+exa-logo/logomark/svg/exa-logomark-blue.svg
+exa-logo/logomark/svg/exa-logomark-white.svg
+
+Exa MCP Server, search skill and Research Switch adaptation
+https://github.com/exa-labs/exa-mcp-server/tree/54f2e2d196b21b4cfc6d6464aed220cdb7b16752
+
+MIT License
+
+Copyright (c) 2025 Exa Labs
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
 Kubai Icons (kubai-icons-react and key-round-sync artwork)
 kubai-icons 0.40.0 (npm)
 kubai-icons-react 0.40.0 (npm)

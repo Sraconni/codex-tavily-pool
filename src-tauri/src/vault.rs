@@ -1,8 +1,9 @@
-//! The MCP reads only "tokens". Metadata follows the WPF manager's v1 format so
-//! paused keys and their counters survive edits, and v0 vaults upgrade on save.
+//! A separate DPAPI vault per provider. Only enabled credentials are exposed
+//! to its MCP server; stable random record IDs preserve health across reordering.
 use crate::{
-    health::{self, Health, BUSY, DB},
-    storage::{digest, now, seal, unseal, Result, Store, CHANGED, INVALID},
+    health::{self, Activity, Health, BUSY, DB},
+    provider::Provider,
+    storage::{digest, seal, unseal, Result, Store, CHANGED, INVALID},
     usage::{Cache, Meter},
 };
 use rusqlite::TransactionBehavior;
@@ -34,12 +35,17 @@ fn hex(s: &str) -> bool {
 pub struct Token(pub String);
 
 impl Token {
-    pub fn valid(&self) -> bool {
-        self.0.strip_prefix("tvly-").is_some_and(|s| {
-            (16..=200).contains(&s.len())
-                && s.bytes()
-                    .all(|v| v.is_ascii_alphanumeric() || b"_.-".contains(&v))
-        })
+    pub fn valid(&self, provider: Provider) -> bool {
+        let raw = self.0.as_str();
+        let body = match provider {
+            Provider::Tavily => raw.strip_prefix("tvly-").unwrap_or_default(),
+            Provider::Exa if raw.to_ascii_lowercase().starts_with("tvly-") => return false,
+            Provider::Exa => raw,
+        };
+        (16..=200).contains(&body.len())
+            && body
+                .bytes()
+                .all(|v| v.is_ascii_alphanumeric() || b"_.-".contains(&v))
     }
 }
 
@@ -47,19 +53,17 @@ impl Token {
 struct Metadata {
     rid: String,
     name: String,
-    disabled: Option<Token>,
-    held: Option<[i64; 5]>,
     #[serde(default)]
-    until: i64,
-    reason: Option<String>,
+    team: String,
+    disabled: Option<Token>,
 }
 
 #[derive(Deserialize, Serialize)]
 struct Document {
+    provider: Provider,
     id: String,
     tokens: Vec<Token>,
-    manager: Option<Vec<Metadata>>,
-    #[serde(default)]
+    manager: Vec<Metadata>,
     version: u8,
 }
 
@@ -68,21 +72,23 @@ struct Document {
 pub struct Entry {
     pub id: String,
     pub name: String,
+    pub team: String,
     pub token: Token,
     pub enabled: bool,
-    pub calls: [i64; 5],
+    pub calls: Vec<i64>,
     pub until: i64,
     pub reason: String,
 }
 
 impl Entry {
-    fn new(name: String, token: Token, enabled: bool) -> Self {
+    fn new(provider: Provider, name: String, token: Token, enabled: bool) -> Self {
         Self {
             id: uid(),
+            team: String::new(),
             name,
             token,
             enabled,
-            calls: [0; 5],
+            calls: vec![0; provider.channels().len()],
             until: 0,
             reason: String::new(),
         }
@@ -94,26 +100,29 @@ impl Entry {
 pub struct KeyView {
     pub id: String,
     pub name: String,
+    pub team: String,
     pub suffix: String,
     pub enabled: bool,
-    pub calls: [i64; 5],
+    pub calls: Vec<i64>,
     pub until: i64,
     pub reason: String,
     pub meter: Option<Meter>,
+    pub activity: Activity,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
+    pub provider: Provider,
+    pub channels: &'static [&'static str],
     pub revision: String,
     pub keys: Vec<KeyView>,
-    pub next: [Option<String>; 5],
+    pub next: Vec<Option<String>>,
     pub global_until: i64,
     pub global_reason: String,
     pub stats_online: bool,
     pub wait_until: i64,
     pub cache_warning: bool,
-    pub legacy: bool,
 }
 
 pub struct Vault {
@@ -122,29 +131,40 @@ pub struct Vault {
     pub entries: Vec<Entry>,
 }
 
-fn validate(entries: &[Entry]) -> Result<()> {
+fn validate(provider: Provider, entries: &[Entry]) -> Result<()> {
     if entries.len() > MAX_KEYS {
         return Err(CAPACITY.into());
     }
     let mut ids = HashSet::new();
     let mut tokens = HashSet::new();
     for k in entries {
-        if !k.token.valid() {
+        if !k.token.valid(provider) {
+            if provider == Provider::Exa {
+                return Err("请输入完整的 Exa API Key。".into());
+            }
             return Err("请输入以 tvly- 开头的完整 Tavily API Key。".into());
         }
         if !tokens.insert(&k.token.0) {
             return Err(DUPLICATE.into());
         }
-        if k.name.trim().is_empty()
+        if (provider == Provider::Tavily && !k.team.is_empty())
+            || k.team.encode_utf16().count() > 28
+            || k.team.chars().any(char::is_control)
+            || k.team.to_ascii_lowercase().contains("tvly-")
+            || entries
+                .iter()
+                .any(|other| k.name.contains(&other.token.0) || k.team.contains(&other.token.0))
+            || k.name.trim().is_empty()
             || k.name.encode_utf16().count() > 28
             || k.name.chars().any(char::is_control)
             || k.name.to_ascii_lowercase().contains("tvly-")
         {
             return Err("名称须为 1 至 28 个字符，请勿将密钥写入名称。".into());
         }
-        if !(26..=32).contains(&k.id.len())
+        if k.id.len() != 32
             || !hex(&k.id)
             || !ids.insert(&k.id)
+            || k.calls.len() != provider.channels().len()
             || k.calls.iter().any(|&v| v < 0)
         {
             return Err(INVALID.into());
@@ -154,7 +174,7 @@ fn validate(entries: &[Entry]) -> Result<()> {
 }
 
 impl Vault {
-    fn from_bytes(bytes: Option<Vec<u8>>) -> Result<Self> {
+    fn from_bytes(provider: Provider, bytes: Option<Vec<u8>>) -> Result<Self> {
         let Some(raw) = &bytes else {
             return Ok(Self {
                 original: None,
@@ -163,40 +183,28 @@ impl Vault {
             });
         };
         let doc: Document = unseal(raw)?;
-        if doc.id.len() != 24 || !hex(&doc.id) || doc.version > 1 || doc.tokens.len() > MAX_KEYS {
+        if doc.provider != provider
+            || doc.id.len() != 24
+            || !hex(&doc.id)
+            || doc.version != 1
+            || doc.tokens.len() > MAX_KEYS
+        {
             return Err(INVALID.into());
         }
-        let mut entries = vec![];
-        if let Some(manager) = doc.manager {
-            let mut tokens = doc.tokens.into_iter();
-            for m in manager {
-                let enabled = m.disabled.is_none();
-                let token = m.disabled.or_else(|| tokens.next()).ok_or(INVALID)?;
-                let mut key = Entry::new(m.name, token, enabled);
-                key.id = m.rid;
-                if !enabled {
-                    key.calls = m.held.unwrap_or_default();
-                    key.until = m.until;
-                    if key.until > now() {
-                        key.reason =
-                            health::reason(m.reason.as_deref().unwrap_or_default()).to_owned();
-                    }
-                }
-                entries.push(key);
-            }
-            if tokens.next().is_some() {
-                return Err(INVALID.into());
-            }
-        } else if doc.version == 0 {
-            for (i, token) in doc.tokens.into_iter().enumerate() {
-                let mut key = Entry::new(format!("密钥 {:02}", i + 1), token, true);
-                key.id = format!("{}{:02x}", doc.id, i);
-                entries.push(key);
-            }
-        } else {
+        let mut entries = Vec::with_capacity(doc.manager.len());
+        let mut tokens = doc.tokens.into_iter();
+        for m in doc.manager {
+            let enabled = m.disabled.is_none();
+            let token = m.disabled.or_else(|| tokens.next()).ok_or(INVALID)?;
+            let mut key = Entry::new(provider, m.name, token, enabled);
+            key.team = m.team;
+            key.id = m.rid;
+            entries.push(key);
+        }
+        if tokens.next().is_some() {
             return Err(INVALID.into());
         }
-        validate(&entries)?;
+        validate(provider, &entries)?;
         Ok(Self {
             original: bytes,
             id: doc.id,
@@ -216,8 +224,9 @@ impl Vault {
     }
 }
 
-fn encode(id: String, entries: &[Entry]) -> Result<Vec<u8>> {
+fn encode(provider: Provider, id: String, entries: &[Entry]) -> Result<Vec<u8>> {
     let doc = Document {
+        provider,
         version: 1,
         id,
         tokens: entries
@@ -225,19 +234,15 @@ fn encode(id: String, entries: &[Entry]) -> Result<Vec<u8>> {
             .filter(|k| k.enabled)
             .map(|k| k.token.clone())
             .collect(),
-        manager: Some(
-            entries
-                .iter()
-                .map(|k| Metadata {
-                    rid: k.id.clone(),
-                    name: k.name.clone(),
-                    disabled: (!k.enabled).then(|| k.token.clone()),
-                    held: (!k.enabled).then_some(k.calls),
-                    until: if k.enabled { 0 } else { k.until },
-                    reason: (!k.enabled).then(|| k.reason.clone()),
-                })
-                .collect(),
-        ),
+        manager: entries
+            .iter()
+            .map(|k| Metadata {
+                rid: k.id.clone(),
+                team: k.team.clone(),
+                name: k.name.clone(),
+                disabled: (!k.enabled).then(|| k.token.clone()),
+            })
+            .collect(),
     };
     seal(&doc)
 }
@@ -246,11 +251,15 @@ fn encode(id: String, entries: &[Entry]) -> Result<Vec<u8>> {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Change {
     Add {
+        #[serde(default)]
+        team: String,
         name: String,
         token: Token,
         enabled: bool,
     },
     Edit {
+        #[serde(default)]
+        team: Option<String>,
         id: String,
         name: String,
         token: Option<Token>,
@@ -259,6 +268,14 @@ pub enum Change {
     Toggle {
         id: String,
         enabled: bool,
+    },
+    Move {
+        id: String,
+        position: usize,
+    },
+    SetNext {
+        id: String,
+        channel: String,
     },
     Delete {
         id: String,
@@ -271,14 +288,20 @@ pub enum Change {
 }
 
 impl Change {
-    fn apply(self, keys: &mut Vec<Entry>) -> Result<()> {
+    fn apply(self, provider: Provider, keys: &mut Vec<Entry>) -> Result<()> {
         match self {
             Self::Add {
+                team,
                 name,
                 token,
                 enabled,
-            } => keys.push(Entry::new(name.trim().into(), token, enabled)),
+            } => {
+                let mut key = Entry::new(provider, name.trim().into(), token, enabled);
+                key.team = team.trim().into();
+                keys.push(key);
+            }
             Self::Edit {
+                team,
                 id,
                 name,
                 token,
@@ -289,10 +312,24 @@ impl Change {
                 key.enabled = enabled;
                 if let Some(value) = token {
                     if value.0 != key.token.0 {
-                        *key = Entry::new(key.name.clone(), value, enabled);
+                        let old_team = key.team.clone();
+                        *key = Entry::new(provider, key.name.clone(), value, enabled);
+                        key.team = old_team;
                     }
                 }
+                if let Some(t) = team {
+                    key.team = t.trim().to_owned();
+                }
             }
+            Self::Move { id, position } => {
+                if position >= keys.len() {
+                    return Err(CHANGED.into());
+                }
+                let index = keys.iter().position(|k| k.id == id).ok_or(CHANGED)?;
+                let key = keys.remove(index);
+                keys.insert(position, key);
+            }
+            Self::SetNext { .. } => return Err(CHANGED.into()),
             Self::Toggle { id, enabled } => {
                 keys.iter_mut().find(|k| k.id == id).ok_or(CHANGED)?.enabled = enabled;
             }
@@ -306,18 +343,23 @@ impl Change {
                     while keys.iter().any(|k| k.name == format!("{prefix} {n:02}")) {
                         n += 1;
                     }
-                    keys.push(Entry::new(format!("{prefix} {n:02}"), token, true));
+                    keys.push(Entry::new(
+                        provider,
+                        format!("{prefix} {n:02}"),
+                        token,
+                        true,
+                    ));
                     n += 1;
                 }
             }
         }
-        validate(keys)
+        validate(provider, keys)
     }
 }
 
 impl Store {
     pub fn open_vault(&self) -> Result<Vault> {
-        Vault::from_bytes(self.get(VAULT)?)
+        Vault::from_bytes(self.provider, self.get(VAULT)?)
     }
 
     pub fn snapshot(&self) -> Result<Snapshot> {
@@ -326,17 +368,18 @@ impl Store {
         let stats = if self.root.join(DB).try_exists().unwrap_or(true) {
             self.database(false).and_then(|mut conn| {
                 let tx = conn.transaction().map_err(|_| BUSY)?;
-                Health::read(&tx, &vault.id, &mut vault.entries).map_err(|_| BUSY.into())
+                Health::read(&tx, self.provider, &vault.id, &mut vault.entries)
+                    .map_err(|_| BUSY.into())
             })
         } else {
-            Ok(Health::default())
+            Ok(Health::empty(self.provider))
         };
         let stats_online = stats.is_ok();
-        let health = stats.unwrap_or_default();
+        let mut health = stats.unwrap_or_else(|_| Health::empty(self.provider));
         let next = if stats_online {
             health.next(&vault.entries)
         } else {
-            Default::default()
+            vec![None; self.provider.channels().len()]
         };
         let cache = Cache::open(self);
         let cache_warning = cache.is_err();
@@ -346,19 +389,24 @@ impl Store {
             .into_iter()
             .map(|k| {
                 let len = k.token.0.len();
+                let (until, reason) = health.effective_pause(&k);
                 KeyView {
+                    activity: health.activity.remove(&k.id).unwrap_or_default(),
+                    team: k.team,
                     meter: cache.items.remove(&k.id),
                     id: k.id,
                     name: k.name,
                     suffix: k.token.0[len - 4..].into(),
                     enabled: k.enabled,
-                    until: k.until,
-                    reason: k.reason,
+                    until,
+                    reason,
                     calls: k.calls,
                 }
             })
             .collect();
         Ok(Snapshot {
+            provider: self.provider,
+            channels: self.provider.channels(),
             keys,
             revision,
             next,
@@ -367,9 +415,6 @@ impl Store {
             global_reason: health.global_reason,
             wait_until: cache.wait_until(),
             cache_warning,
-            legacy: self.previous()?.join("server.py").is_file()
-                && !self.root.join("mcp-install.dpapi").exists()
-                && !self.root.join("mcp-switch.dpapi").exists(),
         })
     }
 
@@ -385,28 +430,33 @@ impl Store {
             return Err(CHANGED.into());
         }
         health::schema(&tx).map_err(|_| BUSY)?;
-        let prior = Health::read(&tx, &vault.id, &mut vault.entries).map_err(|_| BUSY)?;
+        let prior =
+            Health::read(&tx, self.provider, &vault.id, &mut vault.entries).map_err(|_| BUSY)?;
+        if let Change::SetNext { id, channel } = change {
+            prior.set_next(&tx, &vault.id, &vault.entries, &channel, &id)?;
+            tx.commit().map_err(|_| BUSY)?;
+            return self.snapshot();
+        }
         let mut keys = vault.entries.clone();
-        change.apply(&mut keys)?;
-        let same = keys.iter().filter(|k| k.enabled).map(|k| &k.id).eq(vault
-            .entries
-            .iter()
-            .filter(|k| k.enabled)
-            .map(|k| &k.id));
-        let id = if same {
-            vault.id
-        } else {
-            let new = pool_id();
-            prior
-                .transfer(&tx, &new, &vault.entries, &keys)
-                .map_err(|_| BUSY)?;
-            new
-        };
-        let ciphertext = encode(id, &keys)?;
-        // Only publish the new vault after its counter namespace is durable.
-        // The old namespace stays intact even if the atomic replacement fails.
-        tx.commit().map_err(|_| BUSY)?;
+        change.apply(self.provider, &mut keys)?;
+        prior
+            .reconcile(&tx, &vault.id, &vault.entries, &keys)
+            .map_err(|_| BUSY)?;
+        let ciphertext = encode(self.provider, vault.id, &keys)?;
+        // Keep the same SQLite write lock used by the router throughout the
+        // atomic replace. A router loaded before this edit checks the file
+        // identity under that lock before it can claim a key.
         self.replace(VAULT, vault.original.as_deref(), &ciphertext)?;
+        if tx.commit().is_err() {
+            // Never overwrite a concurrent edit. Failed first writes keep the
+            // encrypted vault and explicitly direct the user to re-check it.
+            if let Some(previous) = vault.original {
+                if self.replace(VAULT, Some(&ciphertext), &previous).is_ok() {
+                    return Err(BUSY.into());
+                }
+            }
+            return Err("密钥库已变化，统计保存失败。请刷新后核对密钥。".into());
+        }
         let mut cache_warning = false;
         if let Ok(mut cache) = Cache::open(self) {
             let old = cache.items.len();
@@ -432,7 +482,7 @@ impl Store {
                 continue;
             }
             let token = Token(raw.to_owned());
-            if !token.valid() {
+            if !token.valid(self.provider) {
                 return Err(format!("第 {} 行不是完整密钥，未导入任何内容。", idx + 1));
             }
             if !seen.insert(raw) {

@@ -50,7 +50,7 @@ jobs:
       - name: Upload the verified Windows build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: codex-tavily-pool-${{ steps.app.outputs.version }}-windows-x64
+          name: research-switch-${{ steps.app.outputs.version }}-windows-x64
           path: outputs/${{ steps.app.outputs.version }}/
           if-no-files-found: error
           retention-days: 5

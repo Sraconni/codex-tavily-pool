@@ -9,6 +9,7 @@ import { AnimateIcons, FeedbackIcon } from "@/components/ui/core";
 import * as K from "@/components/icons";
 import { Pool } from "@/components/Pool";
 import { Statistics } from "@/components/Statistics";
+import { Clients } from "@/components/Clients";
 import { Setup } from "@/components/Setup";
 import { Settings } from "@/components/Settings";
 import { Dialogs } from "@/components/Dialogs";
@@ -24,7 +25,8 @@ export function App() {
       if (event.key === "F5" || (event.ctrlKey && event.key.toLowerCase() === "r")) {
         event.preventDefault();
         if (dialog) return;
-        if (page === "mcp" || page === "skills" || page === "settings") void component("inspect");
+        if (page === "mcp" || page === "skills" || page === "settings" || page === "clients")
+          void component("inspect");
         else void refresh(true);
       }
     };
@@ -48,7 +50,7 @@ export function App() {
                   <div className="content">
                     <BatchStatus manager={manager} />
                     <m.main
-                      key={page}
+                      key={manager.provider + page}
                       className="page"
                       initial={{ opacity: 0, y: 3 }}
                       animate={{ opacity: 1, y: 0 }}
@@ -56,6 +58,7 @@ export function App() {
                       {page === "pool" && <Pool manager={manager} />}
                       {page === "statistics" && <Statistics manager={manager} />}
                       {(page === "mcp" || page === "skills") && <Setup manager={manager} page={page} />}
+                      {page === "clients" && <Clients manager={manager} />}
                       {page === "settings" && <Settings manager={manager} prefs={prefs} />}
                     </m.main>
                   </div>

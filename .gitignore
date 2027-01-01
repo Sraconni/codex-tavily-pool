@@ -4,8 +4,16 @@
 /.worktrees/
 
 # Local credentials, user data, and generated files
+keys/
 /tavily-key.txt
 **/tavily-key*.txt
+**/exa-key*.txt
+*.key
+*.pfx
+*.p12
+*.db
+*.db-*
+.tavily/
 **/*.dpapi
 **/*.sqlite
 **/*.sqlite*

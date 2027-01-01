@@ -31,6 +31,7 @@ fn key(i: usize) -> Token {
 
 fn add(i: usize) -> Change {
     Change::Add {
+        team: String::new(),
         name: format!("示例 {i}"),
         token: key(i),
         enabled: true,
@@ -46,7 +47,13 @@ fn toggle(id: &str, enabled: bool) -> Change {
 
 fn seed(store: &Store) {
     let id = "a".repeat(24);
-    let data = json!({"id":id,"tokens":[key(1),key(2),key(3)]});
+    let ids = ["0".repeat(32), "1".repeat(32), "2".repeat(32)];
+    let metadata: Vec<_> = ids
+        .iter()
+        .enumerate()
+        .map(|(i, rid)| json!({"rid":rid,"name":format!("Example {i}")}))
+        .collect();
+    let data = json!({"id":id,"provider":"tavily","version":1,"manager":metadata,"tokens":[key(1),key(2),key(3)]});
     fs::write(store.root.join(VAULT), storage::seal(&data).unwrap()).unwrap();
     let mut conn = store.database(true).unwrap();
     let tx = conn.transaction().unwrap();
@@ -59,77 +66,43 @@ fn seed(store: &Store) {
     ] {
         tx.execute(
             "INSERT INTO counts VALUES(?,?,?,?)",
-            params![id, channel, slot, count],
+            params![id, channel, ids[slot], count],
         )
         .unwrap();
     }
-    tx.execute("INSERT INTO turns VALUES(?,'search',1)", [&id])
+    tx.execute("INSERT INTO turns VALUES(?,'search',?)", [&id, &ids[1]])
         .unwrap();
-    tx.execute("INSERT INTO turns VALUES(?,'research',2)", [&id])
+    tx.execute("INSERT INTO turns VALUES(?,'research',?)", [&id, &ids[2]])
         .unwrap();
     tx.commit().unwrap();
 }
 
 #[test]
-fn relocate_the_flat_profile_before_first_snapshot() {
-    let (tmp, store) = isolated();
-    let previous = tmp.path().join("TavilyCodex");
-    let old = Store {
-        root: previous.clone(),
-    };
-    old.ensure().unwrap();
-    seed(&old);
-    let s = old.snapshot().unwrap();
-    let s = old
-        .change(&s.revision, toggle(&s.keys[0].id, false))
-        .unwrap();
-    let mut cache = Cache::default();
-    cache.hold_until = now() + 180;
-    cache.save(&old).unwrap();
-    let view = store.app_dir().join("EBWebView");
-    fs::create_dir(&view).unwrap();
-    fs::write(view.join("Preferences"), b"preserve").unwrap();
-    let vault = old.get(VAULT).unwrap();
-    let usage = old.get("manager-usage.dpapi").unwrap();
-    runtime::migrate(&store, true).unwrap();
-    assert!(!previous.exists());
-    assert_eq!(store.root, tmp.path().join("test-app/data"));
-    assert!(store.app_dir().join("runtime").is_dir());
-    assert!(!store.root.join("runtime").exists());
-    assert!(!tmp.path().join(".codex/config.toml").exists());
-    assert_eq!(fs::read(view.join("Preferences")).unwrap(), b"preserve");
-    assert_eq!(store.get(VAULT).unwrap(), vault);
-    assert_eq!(store.get("manager-usage.dpapi").unwrap(), usage);
-    let migrated = store.snapshot().unwrap();
-    assert_eq!(migrated.next, s.next);
-    assert!(migrated.stats_online && !migrated.cache_warning);
-    assert!(!migrated.keys[0].enabled);
-    assert_eq!(migrated.keys[0].calls, s.keys[0].calls);
-    assert_eq!(migrated.keys[1].calls, s.keys[1].calls);
-    store.change(&migrated.revision, add(4)).unwrap();
-    runtime::migrate(&store, true).unwrap();
-    assert_eq!(store.snapshot().unwrap().keys.len(), 4);
-    assert!(!previous.exists());
-}
-
-#[test]
-fn reject_unreadable_or_incompatible_legacy_data_before_moving_anything() {
+fn opening_a_vault_never_imports_old_data_without_consent() {
     let temp = tempfile::tempdir().unwrap();
-    let store = Store::new(temp.path().join("test-app"));
-    let old = store.previous().unwrap();
-    fs::create_dir(&old).unwrap();
-    for name in [VAULT, "manager-usage.dpapi"] {
-        let bytes = storage::seal(&json!({"unexpected":true})).unwrap();
-        fs::write(old.join(name), &bytes).unwrap();
-        assert!(runtime::migrate(&store, true).is_err());
-        assert_eq!(fs::read(old.join(name)).unwrap(), bytes);
-        assert!(!store.root.exists());
-        fs::remove_file(old.join(name)).unwrap();
+    for old in ["TavilyCodex", "io.github.sraconni.codex-tavily-pool/data"] {
+        let previous = temp.path().join(old);
+        fs::create_dir_all(&previous).unwrap();
+        fs::write(previous.join(VAULT), b"do not import").unwrap();
     }
+    let config: Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+    let id = config["identifier"].as_str().unwrap();
+    assert_eq!(id, "io.github.sraconni.research-switch");
+    let store = Store::new(temp.path().join(id));
+    store.ensure().unwrap();
+    assert!(store.snapshot().unwrap().keys.is_empty());
+    store.change("", add(1)).unwrap();
+    for old in ["TavilyCodex", "io.github.sraconni.codex-tavily-pool/data"] {
+        assert_eq!(
+            fs::read(temp.path().join(old).join(VAULT)).unwrap(),
+            b"do not import"
+        );
+    }
+    assert!(!temp.path().join(".codex").exists());
 }
 
 #[test]
-fn v0_survivors_keep_calls_cursors_and_pauses() {
+fn survivors_keep_calls_cursors_and_pauses() {
     let (_tmp, store) = isolated();
     seed(&store);
     let base = store.snapshot().unwrap();
@@ -156,6 +129,7 @@ fn v0_survivors_keep_calls_cursors_and_pauses() {
         .change(
             &s.revision,
             Change::Edit {
+                team: None,
                 id: b.clone(),
                 token: Some(key(8)),
                 name: "新密钥".into(),
@@ -171,6 +145,7 @@ fn v0_survivors_keep_calls_cursors_and_pauses() {
         .change(
             &s.revision,
             Change::Edit {
+                team: None,
                 id: c.clone(),
                 token: None,
                 name: "只改名称".into(),
@@ -181,8 +156,8 @@ fn v0_survivors_keep_calls_cursors_and_pauses() {
     assert_eq!(pool, store.open_vault().unwrap().id);
     let conn = store.database(true).unwrap();
     conn.execute(
-        "INSERT INTO pauses VALUES(?,1,?,'authentication')",
-        params![pool, now() + 900],
+        "INSERT INTO pauses VALUES(?,?,?,'authentication')",
+        params![pool, c, now() + 900],
     )
     .unwrap();
     let s = store.change(&s.revision, toggle(c, false)).unwrap();
@@ -191,7 +166,7 @@ fn v0_survivors_keep_calls_cursors_and_pauses() {
     assert_ne!(s.next[4].as_ref(), Some(c));
     let pool = store.open_vault().unwrap().id;
     conn.execute(
-        "INSERT INTO pauses VALUES(?,-1,?,'rate limit')",
+        "INSERT INTO pauses VALUES(?,'*',?,'rate limit')",
         params![pool, now() + 600],
     )
     .unwrap();
@@ -205,10 +180,50 @@ fn v0_survivors_keep_calls_cursors_and_pauses() {
     assert_eq!(s.keys[1].calls[3], 3);
     let plain: Value = storage::unseal(&fs::read(store.root.join(VAULT)).unwrap()).unwrap();
     assert_eq!(plain["tokens"], json!([]));
-    assert_eq!(plain["manager"][1]["held"][3], 3);
+    assert!(plain["manager"][1].get("held").is_none());
+    assert_eq!(plain["manager"][1]["rid"], *c);
     let s = store.change(&s.revision, toggle(c, true)).unwrap();
     assert_eq!(s.keys[1].calls[3], 3);
     assert!(s.next.iter().all(Option::is_none));
+}
+
+#[test]
+fn reordering_around_a_paused_cursor_preserves_the_visible_next_key() {
+    let (_tmp, store) = isolated();
+    seed(&store);
+    let pool = store.open_vault().unwrap().id;
+    let snap = store.snapshot().unwrap();
+    let (a, b, c) = (&snap.keys[0].id, &snap.keys[1].id, &snap.keys[2].id);
+    let db = store.database(true).unwrap();
+    db.execute(
+        "INSERT INTO pauses VALUES(?,?,?,'authentication')",
+        params![pool, a, now() + 600],
+    )
+    .unwrap();
+    let initial = store.snapshot().unwrap();
+    assert_eq!(initial.next[1].as_ref(), Some(b));
+    // The stored cursor for extract is A. Moving C before B while A is
+    // cooling must still leave B next for extract, and C for research.
+    let moved = store
+        .change(
+            &snap.revision,
+            Change::Move {
+                id: c.clone(),
+                position: 1,
+            },
+        )
+        .unwrap();
+    assert_eq!(moved.next, initial.next);
+    assert_eq!(moved.next[4].as_ref(), Some(c));
+    let disabled = store.change(&moved.revision, toggle(b, false)).unwrap();
+    assert!(disabled.next.iter().all(|key| key.as_ref() == Some(c)));
+    db.execute("DELETE FROM pauses WHERE rid=?", [a]).unwrap();
+    assert!(store
+        .snapshot()
+        .unwrap()
+        .next
+        .iter()
+        .all(|key| key.as_ref() == Some(c)));
 }
 
 #[test]
@@ -250,11 +265,13 @@ fn import_is_atomic_and_deduplicates_the_whole_vault() {
     for invalid in [
         add(2),
         Change::Add {
+            team: String::new(),
             name: key(22).0.clone(),
             token: key(5),
             enabled: true,
         },
         Change::Add {
+            team: String::new(),
             name: "ok".into(),
             token: Token("bad".into()),
             enabled: true,
@@ -273,6 +290,7 @@ fn invalid_vault_and_corrupt_stats_are_never_overwritten() {
     for raw in [
         vec![],
         b"invalid".to_vec(),
+        storage::seal(&json!({"id":"a".repeat(24),"tokens":[key(1)]})).unwrap(),
         storage::seal(&json!({"id":"a".repeat(24),"tokens":[key(1)],"version":9})).unwrap(),
     ] {
         fs::write(&path, &raw).unwrap();
@@ -290,7 +308,7 @@ fn invalid_vault_and_corrupt_stats_are_never_overwritten() {
 }
 
 #[test]
-fn legacy_usage_cache_and_rate_limits() {
+fn encrypted_usage_cache_and_rate_limits() {
     let (_tmp, store) = isolated();
     let s = store.change("", add(1)).unwrap();
     let id = &s.keys[0].id;
@@ -336,9 +354,11 @@ fn python_mcp_can_read_rust_changes_and_vice_versa() {
     };
     run(r#"import server,json
 tokens=['tvly-local-simulation-only-'+str(i).zfill(4) for i in (1,2,3)]
-server.VAULT.write_bytes(server.protect(json.dumps(dict(id='b'*24,tokens=tokens)).encode()))
-db=server.Cooldowns(server.ROOT/'health.sqlite3','b'*24)
-assert db.reserve('search',3,set())==0
+manager=[dict(name='Key '+str(i),rid=str(i)*32) for i in (1,2,3)]
+data=dict(id='b'*24,provider='tavily',version=1,manager=manager,tokens=tokens)
+server.VAULT.write_bytes(server.protect(json.dumps(data).encode()))
+db=server.local_router().pauses
+assert db.reserve('search',3,set())[0]==0
 db.close()"#);
     let s = store.snapshot().unwrap();
     assert_eq!(s.keys[0].calls[0], 1);
@@ -349,10 +369,161 @@ db.close()"#);
 data=server.load_vault()
 assert len(data['tokens'])==2 and data['tokens'][0].endswith('0002')
 assert data['manager'][0]['disabled'].endswith('0001')
-db=server.Cooldowns(server.ROOT/'health.sqlite3',data['id'])
-assert db.reserve('search',2,set())==0
+db=server.local_router().pauses
+assert db.reserve('search',2,set())[0]==0
 db.close()"#);
     let result = store.snapshot().unwrap();
     assert_eq!(result.keys[1].calls[0], 1);
     assert_eq!(result.next[0].as_ref(), Some(&s.keys[2].id));
+}
+
+#[test]
+fn independent_pools_and_per_tool_queue_controls() {
+    use crate::provider::Provider;
+    let (_tmp, tavily) = isolated();
+    let exa = tavily.for_provider(Provider::Exa);
+    assert_ne!(tavily.root, exa.root);
+    let original = tavily.change("", add(1)).unwrap();
+    assert!(exa.change("", add(1)).is_err());
+    let mut snap = exa.snapshot().unwrap();
+    assert_eq!(snap.channels, ["search", "contents"]);
+    for i in 1..=3 {
+        snap = exa
+            .change(
+                &snap.revision,
+                Change::Add {
+                    name: format!("Key {i}"),
+                    token: Token(format!("fixture-local-research-{i:04}")),
+                    team: if i == 3 {
+                        "other".into()
+                    } else {
+                        String::new()
+                    },
+                    enabled: true,
+                },
+            )
+            .unwrap();
+    }
+    let ids = snap.keys.iter().map(|k| k.id.clone()).collect::<Vec<_>>();
+    let choose = |index: usize, tool: &str| Change::SetNext {
+        id: ids[index].clone(),
+        channel: tool.to_owned(),
+    };
+    assert!(exa.change(&snap.revision, choose(0, "map")).is_err());
+    let snap = exa.change(&snap.revision, choose(1, "contents")).unwrap();
+    assert_eq!(snap.next, [Some(ids[0].clone()), Some(ids[1].clone())]);
+    let moved = exa
+        .change(
+            &snap.revision,
+            Change::Move {
+                id: ids[1].clone(),
+                position: 0,
+            },
+        )
+        .unwrap();
+    assert_eq!(moved.next, snap.next);
+    assert_eq!(moved.keys[0].id, ids[1]);
+    let conn = exa.database(true).unwrap();
+    conn.execute(
+        "INSERT INTO team_pauses VALUES(?,?,'team limit')",
+        params![storage::digest(b""), now() + 120],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO activity VALUES(?,?,'ok', 5000000, 1, 1)",
+        params![ids[0], now()],
+    )
+    .unwrap();
+    let view = exa.snapshot().unwrap();
+    assert_eq!(view.next, [Some(ids[2].clone()), Some(ids[2].clone())]);
+    assert_eq!(view.keys[1].activity.known_cost, 0.005);
+    assert!(exa.change(&view.revision, choose(1, "contents")).is_err());
+    let s = exa.change(&view.revision, toggle(&ids[2], false)).unwrap();
+    assert!(s.next.iter().all(Option::is_none));
+    assert_eq!(tavily.snapshot().unwrap().revision, original.revision);
+    assert_eq!(tavily.snapshot().unwrap().next, original.next);
+    assert_eq!(tavily.snapshot().unwrap().channels.len(), 5);
+    assert!(!serde_json::to_string(&s).unwrap().contains("fixture-local"));
+    fs::copy(exa.root.join(VAULT), tavily.root.join(VAULT)).unwrap();
+    assert!(tavily.snapshot().is_err());
+}
+
+#[test]
+fn late_mcp_result_follows_its_key_when_reordered_in_the_gui() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::Stdio;
+    let (_tmp, store) = isolated();
+    let initial = store.change("", add(1)).unwrap();
+    let two = store.change(&initial.revision, add(2)).unwrap();
+    let dir = runtime::prepare(&store).unwrap();
+    // Block at the same point as an in-flight request, without a network call.
+    let script = r#"import server
+db=server.local_router().pauses
+slot,attempt=db.reserve('search',2,set())
+assert slot==0
+print("reserved",flush=True)
+input()
+db.finish(slot,attempt,"auth")
+db.pause(slot,120,'authentication')
+try:
+    db.reserve('search',2,set())
+    raise AssertionError('Stale router claimed a key')
+except server.Unavailable:
+    pass
+db.close()
+current=server.local_router().pauses
+assert current.stats('search',2)['attempts']==[0,1]
+assert current.paused(1) and not current.paused(0)
+current.close()"#;
+    let mut child = Command::new(dir.join("python.exe"))
+        .current_dir(&dir)
+        .args(["-I", "-B", "-c", script])
+        .creation_flags(runtime::CREATE_NO_WINDOW)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    assert_eq!(line.trim(), "reserved");
+    let moved = store
+        .change(
+            &two.revision,
+            Change::Move {
+                id: two.keys[0].id.clone(),
+                position: 1,
+            },
+        )
+        .unwrap();
+    assert_eq!(moved.keys[1].calls[0], 1);
+    child.stdin.take().unwrap().write_all(b"done\n").unwrap();
+    assert!(child.wait().unwrap().success());
+    let view = store.snapshot().unwrap();
+    assert_eq!(view.keys[1].id, two.keys[0].id);
+    assert_eq!(view.keys[1].activity.last_status, "auth");
+    assert!(view.keys[1].until > now());
+    assert_eq!(view.keys[0].until, 0);
+    assert_eq!(view.next[0], Some(view.keys[0].id.clone()));
+    store
+        .change(
+            &view.revision,
+            Change::Delete {
+                id: two.keys[0].id.clone(),
+            },
+        )
+        .unwrap();
+    for table in ["counts", "pauses", "activity", "turns"] {
+        let rows: i64 = store
+            .database(false)
+            .unwrap()
+            .query_row(
+                &format!("SELECT COUNT(*) FROM {table} WHERE rid=?"),
+                [&two.keys[0].id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(rows, 0);
+    }
 }

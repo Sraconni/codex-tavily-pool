@@ -1,15 +1,15 @@
 """Verify a Windows build and stage the two downloadable release assets."""
-from contextlib import contextmanager
-from hashlib import sha256
-from pathlib import Path
 import json
 import re
 import shutil
 import tomllib
+from contextlib import contextmanager
+from hashlib import sha256
+from pathlib import Path
 from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parent
-NAME = "codex-tavily-pool"
+NAME = "research-switch"
 BINARY = ROOT / "build" / "bin" / (NAME + ".exe")
 RECEIPT = BINARY.with_name("inputs.sha256")
 OUTPUTS = ROOT / "outputs"
@@ -25,29 +25,33 @@ ASSETS = (BINARY.name, "SHA256SUMS")
 FILES = (
     "LICENSE", "README.md", "THIRD-PARTY-NOTICES.txt", ".gitattributes", ".gitignore",
     "build.py", "package.py", "assets/mark.svg",
-    ".github/scripts/licenses.py", ".github/licenses.lock", ".github/scripts/release.py",
+    "assets/screenshots/key-pool.png", "assets/screenshots/mcp-and-skills.png", "assets/screenshots/usage-dark.png",
     ".github/workflows/build.yml", ".github/workflows/release.yml",
+    ".github/scripts/licenses.py", ".github/licenses.lock", ".github/scripts/release.py",
+    "src/assets/providers/tavily-mark-black.svg", "src/assets/providers/tavily-mark-offwhite.svg",
+    "src/assets/providers/exa-logomark-blue.svg", "src/assets/providers/exa-logomark-white.svg",
     "components.json", "index.html", "package.json", "package-lock.json",
     "tsconfig.json", "vite.config.ts", "playwright.config.ts",
     "src/main.tsx", "src/App.tsx", "src/styles.css",
     "src/styles/pages.css", "src/styles/pool.css",
     "src/i18n/index.ts", "src/i18n/zh-CN.ts", "src/i18n/en.ts", "src/i18n/native.ts",
-    "src/hooks/useManager.ts", "src/hooks/usePreferences.ts",
+    "src/hooks/useManager.ts", "src/hooks/useIntegrations.ts", "src/hooks/usePreferences.ts",
     "src/lib/api.ts", "src/lib/pool.ts", "src/lib/utils.ts",
     "src/components/icons.ts", "src/components/ui/core.tsx",
-    "src/components/Detail.tsx", "src/components/Dialogs.tsx", "src/components/LicenseReader.tsx",
-    "src/components/Pool.tsx",
+    "src/components/Clients.tsx", "src/components/Detail.tsx", "src/components/Dialogs.tsx", "src/components/LicenseReader.tsx",
+    "src/components/Pool.tsx", "src/components/ProviderMark.tsx", "src/components/ProviderPicker.tsx", "src/components/Rotation.tsx",
     "src/components/Settings.tsx", "src/components/Setup.tsx", "src/components/Shell.tsx",
     "src/components/Statistics.tsx",
     "src-tauri/Cargo.toml", "src-tauri/Cargo.lock", "src-tauri/build.rs",
     "src-tauri/tauri.conf.json", "src-tauri/capabilities/main.json",
     "src-tauri/icons/icon.ico", "src-tauri/icons/icon.png",
-    "src-tauri/src/commands.rs", "src-tauri/src/health.rs", "src-tauri/src/main.rs",
+    "src-tauri/src/commands.rs", "src-tauri/src/health.rs", "src-tauri/src/main.rs", "src-tauri/src/provider.rs",
     "src-tauri/src/runtime.rs", "src-tauri/src/storage.rs", "src-tauri/src/tests.rs",
     "src-tauri/src/usage.rs", "src-tauri/src/vault.rs",
-    "mcp/pack.py", "mcp/manage.py", "mcp/migration.py", "mcp/server.py", "mcp/github.py", "mcp/market.py",
+    "mcp/health.sql", "mcp/pack.py", "mcp/manage.py", "mcp/server.py", "mcp/github.py", "mcp/exa_tools.py",
+    "mcp/local_files.py", "mcp/skill_manager.py", "mcp/migration.py", "mcp/Exa-LICENSE.txt", "mcp/exa-source.md",
     "vendor/python.zip", "vendor/tomlkit.whl", "vendor/skills.zip",
-    "tests/integration.py", "tests/fixture.py", "tests/lifecycle.py", "tests/relocation.py", "tests/test_router.py",
+    "tests/integration.py", "tests/lifecycle.py", "tests/relocation.py", "tests/test_exa.py", "tests/test_router.py",
     "tests/pool.test.ts", "tests/i18n.test.ts", "tests/ui.spec.ts", "tests/desktop.ps1",
     "tests/test_release.py",
 )

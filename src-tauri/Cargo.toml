@@ -1,11 +1,11 @@
 [package]
-name = "codex-tavily-pool"
-version = "1.0.1"
+name = "research-switch"
+version = "1.1.0"
 edition = "2021"
 publish = false
 license = "GPL-3.0-only"
-description = "Windows manager for Tavily keys, official skills and the local Codex MCP server"
-default-run = "codex-tavily-pool"
+description = "Manage research providers, key pools, skills and local MCP servers for Codex on Windows"
+default-run = "research-switch"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

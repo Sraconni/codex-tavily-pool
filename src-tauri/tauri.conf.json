@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "codex-tavily-pool",
+  "productName": "Research Switch",
   "version": "../package.json",
-  "identifier": "io.github.sraconni.codex-tavily-pool",
+  "identifier": "io.github.sraconni.research-switch",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://127.0.0.1:1420",
@@ -14,7 +14,7 @@
       {
         "label": "main",
         "create": false,
-        "title": "codex-tavily-pool",
+        "title": "Research Switch",
         "width": 1100,
         "height": 740,
         "minWidth": 760,

@@ -2,6 +2,7 @@
 
 mod commands;
 mod health;
+mod provider;
 mod runtime;
 mod storage;
 #[cfg(test)]
@@ -10,7 +11,7 @@ mod usage;
 mod vault;
 
 use commands::Native;
-use std::{env, path::PathBuf, ptr::null, sync::atomic::Ordering};
+use std::{env, path::PathBuf, ptr::null};
 use tauri::{Emitter, Manager, WebviewWindowBuilder, WindowEvent};
 use windows_sys::Win32::{
     Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE},
@@ -28,12 +29,12 @@ impl Drop for Instance {
 
 fn instance(isolated: bool) -> Option<Instance> {
     let name = if isolated {
-        r"Local\TavilyCodex.KeyDesk.Sandbox"
+        r"Local\Sraconni.ResearchSwitch.Sandbox"
     } else {
-        r"Local\TavilyCodex.KeyDesk.1"
+        r"Local\Sraconni.ResearchSwitch.1"
     };
     let wide: Vec<_> = name.encode_utf16().chain([0]).collect();
-    // Keep the same process mutex as the old manager. It is held until the event loop exits.
+    // Release and sandbox builds have separate single-instance locks.
     unsafe {
         let handle = CreateMutexW(null(), 0, wide.as_ptr());
         if handle.is_null() {
@@ -80,7 +81,7 @@ fn open_store(app: &tauri::App, isolated: bool) -> storage::Result<storage::Stor
             .map(PathBuf::from)
             .filter(|p| p.is_absolute())
             .map(|p| {
-                p.join("codex-tavily-pool-sandbox")
+                p.join("research-switch-sandbox")
                     .join(&app.config().identifier)
             })
     } else {
@@ -88,7 +89,7 @@ fn open_store(app: &tauri::App, isolated: bool) -> storage::Result<storage::Stor
     }
     .ok_or("无法确定本地应用数据目录。\nCouldn’t find the local application data folder.")?;
     let store = storage::Store::new(dir);
-    runtime::migrate(&store, isolated)?;
+    store.ensure()?;
     Ok(store)
 }
 
@@ -96,19 +97,19 @@ fn main() {
     let isolated = cfg!(debug_assertions) || env::args_os().any(|v| v == "--isolated");
     let Some(_instance) = instance(isolated) else {
         rfd::MessageDialog::new()
-            .set_title("codex-tavily-pool")
+            .set_title("Research Switch")
             .set_description("密钥管理器已在运行，或无法获得独占访问权限。\nThe manager is already running or couldn’t get exclusive access.")
             .show();
         return;
     };
     tauri::Builder::default()
         .setup(move |app| {
-            // No renderer, commands or WebView writes until migration has finished.
+            // Only a confirmed upgrade can import data from the previous app.
             let store = match open_store(app, isolated) {
                 Ok(store) => store,
                 Err(error) => {
                     rfd::MessageDialog::new()
-                        .set_title("codex-tavily-pool")
+                        .set_title("Research Switch")
                         .set_description(error)
                         .show();
                     app.handle().exit(1);
@@ -137,12 +138,12 @@ fn main() {
         ])
         .on_window_event(|win, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
-                if win.state::<Native>().setting_up.load(Ordering::Acquire) {
+                if win.state::<Native>().prevents_close() {
                     api.prevent_close();
                     let _ = win.emit("setup-busy", ());
                 }
             }
         })
         .run(tauri::generate_context!())
-        .expect("Cannot start codex-tavily-pool");
+        .expect("Cannot start Research Switch");
 }

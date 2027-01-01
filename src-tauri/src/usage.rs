@@ -173,7 +173,7 @@ pub fn retry_seconds(raw: Option<&str>) -> i64 {
 
 fn request(token: &Token) -> Result<reqwest::RequestBuilder> {
     let client = Client::builder()
-        .user_agent("codex-tavily-pool")
+        .user_agent("research-switch")
         .redirect(Policy::none())
         .https_only(true)
         .timeout(Duration::from_secs(15))

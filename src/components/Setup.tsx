@@ -1,29 +1,149 @@
-import { useLocale } from "@/i18n";
-import { useState } from "react";
 import { DropdownMenu } from "radix-ui";
-import type { ComponentInfo } from "@/lib/api";
-import { mcpState, skillState, channels } from "@/lib/pool";
-import type { ConfirmSetup, Manager } from "@/hooks/useManager";
-import { ActionMenu, Avatar, Button, Flag, Icon, Note, PageHeader, Switch, type IconType } from "./ui/core";
-import * as K from "./icons";
+import { useLocale } from "@/i18n";
+import type { Manager } from "@/hooks/useManager";
+import { providers, services, type ComponentInfo, type SetupAction } from "@/lib/api";
+import { mcpState, skillState } from "@/lib/pool";
+import {
+  ActionMenu,
+  Avatar,
+  Button,
+  Flag,
+  Icon,
+  IconButton,
+  Note,
+  PageHeader,
+  Tip,
+  type IconType,
+} from "./ui/core";
 import { Loading } from "./Pool";
+import * as K from "./icons";
 
-type Props = { manager: Manager; info: ComponentInfo };
+type Props = { manager: Manager };
+type Panel = Props & { info: ComponentInfo };
 
-function MoreActions({ manager: m, removal }: { manager: Manager; removal?: ConfirmSetup }) {
+export function confirmSetup(
+  m: Manager,
+  info: ComponentInfo,
+  action: SetupAction,
+  title: string,
+  body: string,
+  accept: string,
+  danger = false,
+) {
+  m.open({
+    kind: "setup",
+    provider: info.provider,
+    review: info.review,
+    action,
+    title: services[info.provider].name + " · " + title,
+    body,
+    accept,
+    danger,
+  });
+}
+
+export function Refresh({ manager: m }: Props) {
   const t = useLocale();
+  return (
+    <IconButton
+      label={t.refresh}
+      icon={K.RotateCw}
+      disabled={!!m.setupAction}
+      spin={m.setupAction === "inspect"}
+      onClick={() => void m.component("inspect")}
+    />
+  );
+}
+
+export function Feedback({ manager: m, all = false }: Props & { all?: boolean }) {
+  const t = useLocale();
+  if (m.setupAction && m.setupAction !== "inspect") {
+    return (
+      <Note tone="blue" icon={K.Clock}>
+        {m.setupAction === "test"
+          ? t.testing
+          : m.setupAction === "check" || m.setupAction === "github"
+            ? t.verifying
+            : t.configuring}
+      </Note>
+    );
+  }
+  const target = m.lastAction?.provider;
+  const info = target && (all || target === m.provider) && m.connections[target];
+  let notice = "";
+  if (info && info.message) {
+    const messages: Record<string, string> = {
+      "mcp-installed": t.mcpInstalled,
+      "mcp-removed": t.mcpRemoved,
+      "preference-updated": t.prefUpdated,
+      "skills-installed": t.skillsInstalled,
+      "skills-updated": t.skillsUpdated,
+      "skills-removed": t.skillsRemoved,
+      pinned: t.pinned,
+      "upstream-changed": t.upstreamChanged(info.upstream.slice(0, 8)),
+    };
+    notice = m.lastAction?.action === "test" ? t.handshake(info.message) : (messages[info.message] ?? "");
+  }
+  return (
+    <>
+      {providers.map(
+        (id) =>
+          (all || id === m.provider) &&
+          m.errors[id] && (
+            <Note tone="danger" key={id}>
+              {services[id].name} · {t.notice(m.errors[id]!)}
+            </Note>
+          ),
+      )}
+      {notice && <Note tone={info && info.message === "upstream-changed" ? "amber" : "green"}>{notice}</Note>}
+    </>
+  );
+}
+
+function MoreActions({ manager: m, info, skills = false }: Panel & { skills?: boolean }) {
+  const t = useLocale();
+  const canRemove = skills ? info.owned && !info.modified : info.managed && !info.custom;
+  const remove = () => {
+    if (skills) {
+      confirmSetup(
+        m,
+        info,
+        "remove-skills",
+        t.removeSkillsTitle,
+        t.removeSkillsHelp + "\n\n" + info.skillDir,
+        t.confirmRemove,
+        true,
+      );
+      return;
+    }
+    const body = [
+      t.uninstallHelp(info.local),
+      info.prefOwned && info.preference === info.provider && t.clearOwned,
+      info.present.some((name) => info.requires[name]?.length) && t.dependentGuides,
+      t.keepData,
+    ]
+      .filter(Boolean)
+      .join(" ");
+    confirmSetup(m, info, "uninstall", t.uninstallTitle, body, t.confirmUninstall, true);
+  };
   return (
     <ActionMenu label={t.moreActions} outlined disabled={!!m.setupAction}>
       <DropdownMenu.Item className="menu-item" onSelect={() => void m.component("inspect")}>
-        <Icon icon={K.RotateCw} aria-hidden="true" />
+        <Icon icon={K.RotateCw} />
         {t.refresh}
       </DropdownMenu.Item>
-      {removal && (
+      {skills && (
+        <DropdownMenu.Item className="menu-item" onSelect={() => m.setPage("clients")}>
+          <Icon icon={K.Monitor} />
+          {t.viewClients}
+        </DropdownMenu.Item>
+      )}
+      {canRemove && (
         <>
           <DropdownMenu.Separator className="menu-rule" />
-          <DropdownMenu.Item className="menu-item danger" onSelect={() => m.open(removal)}>
-            <Icon icon={K.Trash} aria-hidden="true" />
-            {removal.action === "uninstall" ? t.uninstall : t.removeSkills}
+          <DropdownMenu.Item className="menu-item danger" onSelect={remove}>
+            <Icon icon={K.Trash} />
+            {skills ? t.removeSkills : t.uninstall}
           </DropdownMenu.Item>
         </>
       )}
@@ -31,380 +151,262 @@ function MoreActions({ manager: m, removal }: { manager: Manager; removal?: Conf
   );
 }
 
-function Preference({ manager: m, info }: Props) {
+function Tools({ info }: { info: ComponentInfo }) {
   const t = useLocale();
-  const managed = info.pref_owned;
-  const manual = info.prefer && !managed;
-  const disabled = manual || !!m.setupAction || !info.current;
-  return (
-    <div className="setting-row">
-      <div className="min-w-0">
-        <strong>{t.prefer}</strong>
-        <p>{manual ? t.manualRule : !info.web ? t.searchOff : t.fallback}</p>
-      </div>
-      <Switch
-        aria-label={t.prefer}
-        checked={info.prefer}
-        disabled={disabled}
-        onCheckedChange={(enable) =>
-          m.open({
-            kind: "setup",
-            title: enable ? t.enableRule : t.removeRule,
-            accept: enable ? t.saveRule : t.clearRule,
-            action: enable ? "preference-on" : "preference-off",
-            body: enable ? t.addRuleHelp : t.removeRuleHelp,
-          })
-        }
-      />
-    </div>
-  );
-}
-
-function Server({ manager: m, info }: Props) {
-  const t = useLocale();
-  const tools = {
-    search: { icon: K.Search, description: t.toolSearch },
-    extract: { icon: K.FileText, description: t.toolExtract },
-    map: { icon: K.Map, description: t.toolMap },
-    crawl: { icon: K.Globe, description: t.toolCrawl },
-    research: { icon: K.BookOpenText, description: t.toolResearch },
-  };
-
-  const [writePref, setWritePref] = useState(info.web);
-  const conflict = info.custom || info.conflicts > 0;
-  const busy = !!m.setupAction;
-  const prefer = !info.prefer && !info.current && writePref;
-  const action = info.migrate
-    ? t.migrate
-    : info.current
-      ? t.checkUpdate
-      : info.managed
-        ? t.enableUpdate
-        : t.install;
-  const deploy = () => {
-    const text = [
-      t.deployInfo,
-      info.market && t.deployMarket,
-      info.migrate && t.deployLegacy,
-      prefer && t.deployRule,
-      info.codex,
-    ]
-      .filter(Boolean)
-      .join("\n\n");
-    m.open({
-      kind: "setup",
-      title: t.deployTitle(action),
-      accept: action,
-      action: prefer ? "install-prefer" : "install",
-      body: text,
-    });
+  const tools: Record<string, [IconType, string, string]> = {
+    tavily_search: [K.Search, t.search, t.toolSearch],
+    tavily_extract: [K.FileText, t.extract, t.toolExtract],
+    tavily_map: [K.Map, t.map, t.toolMap],
+    tavily_crawl: [K.Globe, t.crawl, t.toolCrawl],
+    tavily_research: [K.BookOpenText, t.research, t.toolResearch],
+    web_search_exa: [K.Search, t.search, t.toolSearch],
+    web_fetch_exa: [K.FileText, t.contents, t.toolExtract],
   };
   return (
     <>
-      <section className="component-card">
-        <div className="feature-line">
-          <div className="component-info">
-            <div className="feature-name">
-              <h2>tavily_local</h2>
-              <Flag {...mcpState(info)} />
-            </div>
-            <p>{info.migrate ? t.canMigrate : info.managed && !info.current ? t.canUpdate : t.serverHelp}</p>
-          </div>
-          <div className="action-row">
-            <Button variant="outline" disabled={busy} onClick={() => void m.component("test")}>
-              <Icon icon={K.Activity} />
-              {info.current ? t.testServer : t.testBundle}
-            </Button>
-            <Button
-              variant={info.current ? "outline" : "default"}
-              disabled={busy || conflict}
-              onClick={deploy}
-            >
-              <Icon icon={info.current ? K.RotateCw : K.Download} />
-              {info.current && !info.migrate ? t.checkUpdates : action}
-            </Button>
-            <MoreActions
-              manager={m}
-              removal={
-                info.managed && !info.custom
-                  ? {
-                      kind: "setup",
-                      title: t.uninstallTitle,
-                      accept: t.confirmUninstall,
-                      action: "uninstall",
-                      danger: true,
-                      body:
-                        t.uninstallHelp +
-                        "\n\n" +
-                        (info.migrate ? t.removeLegacy + "\n\n" : "") +
-                        t.keepData +
-                        "\n\n" +
-                        info.codex,
-                    }
-                  : undefined
-              }
-            />
-          </div>
-        </div>
-        {conflict && <Note tone="amber">{t.conflictHelp}</Note>}
-        {info.market && (
-          <Note tone="amber">
-            {info.muted ? t.marketMuted : t.marketFound}
-            <button className="text-link" onClick={() => m.setPage("skills")}>
-              {t.seeMigration}
-            </button>
-          </Note>
-        )}
-        {info.current ? (
-          <Preference manager={m} info={info} />
-        ) : (
-          <div className="setting-row">
-            <div>
-              <strong>{t.setRule}</strong>
-              <p>{info.prefer ? t.ruleExists : info.web ? t.ruleInfo : t.ruleUnavailable}</p>
-            </div>
-            <Switch
-              checked={info.prefer || writePref}
-              disabled={busy || info.prefer || conflict}
-              aria-label={t.setRule}
-              onCheckedChange={setWritePref}
-            />
-          </div>
-        )}
-        {info.stale && (
-          <div className="setting-row">
-            <div>
-              <strong>{t.oldRuntime}</strong>
-              <p>{t.oldCache}</p>
-            </div>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={busy}
-              onClick={() =>
-                m.open({
-                  kind: "setup",
-                  title: t.cleanRuntime,
-                  accept: t.confirmCleanup,
-                  danger: true,
-                  action: "clean-runtime",
-                  body: t.cleanHelp,
-                })
-              }
-            >
-              {t.cleanCache}
-            </Button>
-          </div>
-        )}
-      </section>
       <h2 className="subheading">{t.tools}</h2>
       <section className="inventory-list" aria-label={t.tools}>
-        {channels.map((slug) => (
-          <div className="inventory tool-row" key={slug}>
-            <Avatar icon={tools[slug].icon} />
-            <strong>{t[slug]}</strong>
-            <code>tavily_{slug}</code>
-            <span className="description">{tools[slug].description}</span>
-          </div>
-        ))}
-      </section>
-      <p className="footnote">{t.testHelp}</p>
-    </>
-  );
-}
-
-function Skills({ manager: m, info }: Props) {
-  const t = useLocale();
-  const skills: [string, IconType, string][] = [
-    ["search", K.Search, t.skillSearch],
-    ["research", K.BookOpenText, t.skillResearch],
-    ["entity", K.Globe, t.skillEntity],
-    ["list", K.FileText, t.skillList],
-    ["monitor", K.Activity, t.skillMonitor],
-    ["sdk", K.Code, t.skillSdk],
-  ];
-
-  const busy = !!m.setupAction;
-  const manual = !info.owned && info.manual > 0;
-  const state = skillState(info);
-  const installed = state.label === "installed";
-  const showStatus = !installed && (info.owned || manual);
-  const label = info.cleanup
-    ? t.finishCleanup
-    : info.market
-      ? t.switchGithub
-      : !info.owned
-        ? t.installGithub
-        : info.target
-          ? info.release === info.available
-            ? t.updateRepair
-            : t.updateTo + info.available
-          : t.checkUpdates;
-  const install = (offline = false) => {
-    if (info.cleanup) {
-      m.open({
-        kind: "setup",
-        title: t.finishTitle,
-        action: "finish",
-        accept: t.finishCleanup,
-        body: t.finishHelp,
-      });
-    } else if (info.owned && !info.market) {
-      if (!info.target) {
-        void m.component("check");
-        return;
-      }
-      m.open({
-        kind: "setup",
-        title: t.updateTitle,
-        accept: t.update,
-        action: `update-${info.target}`,
-        body: t.updateHelp(info.available, info.target.slice(0, 8)),
-      });
-    } else {
-      const source = offline ? t.bundleSource + info.bundled : t.githubSource;
-      const extra = info.market ? "\n\n" + t.migrationWarning : "";
-      m.open({
-        kind: "setup",
-        title: info.market ? t.migrateTitle : t.skillsTitle,
-        action: info.market ? "github-switch" : offline ? "offline" : "github",
-        accept: info.market ? t.migrateAccept : t.confirmInstall,
-        body: source + t.installSix + extra + "\n\n" + info.codex + "\\skills",
-      });
-    }
-  };
-  return (
-    <>
-      <section className="component-card">
-        <div className="feature-line">
-          <div className="component-info">
-            <div className="feature-name">
-              <h2>tavily-ai/skills</h2>
-              <Flag {...state}>{installed ? t.skillsFound(info.manual) : undefined}</Flag>
-            </div>
-            <p>
-              {info.cleanup
-                ? t.cleanupHelp
-                : info.market
-                  ? t.marketHelp(info.version)
-                  : manual
-                    ? t.manualHelp
-                    : info.owned
-                      ? ["GitHub", info.release].filter(Boolean).join(" · ")
-                      : t.githubHelp}
-            </p>
-          </div>
-          <div className="action-row">
-            <Button
-              variant={installed && !info.target ? "outline" : "default"}
-              disabled={busy || (manual && !info.cleanup)}
-              onClick={() => install()}
-            >
-              <Icon icon={info.owned ? K.RotateCw : K.Download} />
-              {label}
-            </Button>
-            {!info.owned && !info.market && (
-              <Button variant="outline" disabled={busy || manual} onClick={() => install(true)}>
-                <Icon icon={K.Package} />
-                {t.offline} {info.bundled}
-              </Button>
-            )}
-
-            <MoreActions
-              manager={m}
-              removal={
-                info.owned && !info.market && !info.cleanup
-                  ? {
-                      kind: "setup",
-                      title: t.removeSkillsTitle,
-                      action: "remove-skills",
-                      accept: t.confirmRemove,
-                      danger: true,
-                      body: t.removeSkillsHelp + "\n\n" + info.codex + "\\skills",
-                    }
-                  : undefined
-              }
-            />
-          </div>
-        </div>
-      </section>
-      <h2 className="subheading">{t.officialSkills}</h2>
-      <section className="inventory-list" aria-label={t.officialSkills}>
-        {skills.map(([slug, icon, body]) => {
-          const name = "tavily-" + slug;
-          const exists = info.present.includes(name);
+        {info.tools.map((name) => {
+          const [icon, label, description] = tools[name] ?? [K.Code, t.tool, ""];
           return (
-            <div key={name} className="inventory skill-row">
+            <div className="inventory tool-row" key={name}>
               <Avatar icon={icon} />
-              <strong>{name}</strong>
-              <span className="description">{body}</span>
-              {showStatus &&
-                (exists ? (
-                  <Flag tone="green" label={info.owned ? "installed" : "present"} />
-                ) : (
-                  <span className="muted text-xs">{info.owned ? t.missing : t.notInstalled}</span>
-                ))}
+              <strong>{label}</strong>
+              <code className="selectable">{name}</code>
+              <span className="description">{description}</span>
             </div>
           );
         })}
       </section>
-      <p className="footnote">{t.restart}</p>
     </>
   );
 }
 
-export function Setup({ manager: m, page }: { manager: Manager; page: "mcp" | "skills" }) {
+function hasTools(info: ComponentInfo, name: string) {
+  const required = info.requires[name];
+  return !required?.length || (info.current && required.every((tool) => info.tools.includes(tool)));
+}
+
+function guideStatus(info: ComponentInfo, name: string) {
+  if (info.skillConflicts.includes(name)) return { label: "external", tone: "amber" } as const;
+  if (!info.present.includes(name))
+    return { label: info.owned ? "missing" : "notInstalled", tone: "muted" } as const;
+  if (info.disabledSkills.includes(name)) return { label: "disabled", tone: "muted" } as const;
+  if (!hasTools(info, name)) return { label: "needsMcp", tone: "amber" } as const;
+  return { label: "installed", tone: "green" } as const;
+}
+
+function Guides({ info }: { info: ComponentInfo }) {
   const t = useLocale();
-  const { info, setupAction, setupError, lastAction } = m;
-  const mcp = page === "mcp";
-  const relevant =
-    lastAction &&
-    lastAction !== "inspect" &&
-    mcp ===
-      [
-        "install",
-        "install-prefer",
-        "uninstall",
-        "preference-on",
-        "preference-off",
-        "test",
-        "clean-runtime",
-      ].includes(lastAction);
-  const progress = setupAction?.endsWith("-switch")
-    ? t.migrating
-    : setupAction === "check" || setupAction === "github" || setupAction?.startsWith("update-")
-      ? t.verifying
-      : setupAction === "test"
-        ? t.testing
-        : t.configuring;
+  const guides: Record<string, [IconType, string]> = {
+    "tavily-search": [K.Search, t.skillSearch],
+    "tavily-research": [K.BookOpenText, t.skillResearch],
+    "tavily-entity": [K.Globe, t.skillEntity],
+    "tavily-list": [K.FileText, t.skillList],
+    "tavily-monitor": [K.Activity, t.skillMonitor],
+    "tavily-sdk": [K.Code, t.skillSdk],
+    "rs-exa-search": [K.Search, t.skillExa],
+  };
+  const missing = info.names.some((name) => !info.present.includes(name));
   return (
-    <div className="secondary-page setup-page">
-      <PageHeader title={mcp ? t.mcp : t.skills}>
-        {!info && (
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={!!setupAction}
-            onClick={() => void m.component("inspect")}
-          >
-            <Icon icon={K.RotateCw} size={15} className={setupAction === "inspect" ? "spin" : ""} />
-            {t.refresh}
-          </Button>
-        )}
-      </PageHeader>
-      {!info && setupAction && <Loading text={t.inspecting} />}
-      {setupError && (!info || relevant || lastAction === "inspect") && (
-        <Note tone="danger">{t.notice(setupError)}</Note>
-      )}
-      {info && setupAction && (
-        <Note tone="blue" icon={K.Clock}>
-          {progress}
+    <>
+      <h2 className="subheading">{t.guides}</h2>
+      <section className="inventory-list" aria-label={t.guides}>
+        {info.names.map((name) => {
+          const [icon, description] = guides[name] ?? [K.Puzzle, ""];
+          const state = guideStatus(info, name);
+          const tools = info.requires[name];
+          return (
+            <Tip key={name} text={tools?.length ? t.requires + " · " + tools.join(" · ") : ""}>
+              <div className="inventory skill-row" tabIndex={tools?.length ? 0 : undefined}>
+                <Avatar icon={icon} />
+                <strong className="selectable">{name}</strong>
+                <span className="description">{description}</span>
+                {((missing && info.owned) ||
+                  (state.label !== "notInstalled" && state.label !== "installed")) && <Flag {...state} />}
+              </div>
+            </Tip>
+          );
+        })}
+      </section>
+    </>
+  );
+}
+
+function ServerPanel({ manager: m, info }: Panel) {
+  const t = useLocale();
+  const busy = !!m.setupAction;
+  const blocked = info.custom || info.conflicts.length > 0;
+  const install = info.managed ? t.enableUpdate : t.install;
+  const config = info.codex + "\\config.toml";
+  return (
+    <>
+      <section className="component-card">
+        <div className="feature-line">
+          <div className="component-info">
+            <div className="feature-name">
+              <h2>{info.local}</h2>
+              <Flag {...mcpState(info)} />
+            </div>
+            <Tip text={t.viewClients}>
+              <button
+                type="button"
+                className="client-link"
+                aria-label={t.viewClients}
+                onClick={() => m.setPage("clients")}
+              >
+                <Icon icon={K.Monitor} size={14} />
+                {t.clients}
+                <Icon icon={K.ChevronRight} size={13} />
+              </button>
+            </Tip>
+          </div>
+          <div className="action-row">
+            <Tip text={t.testHelp}>
+              <Button disabled={busy} variant="outline" onClick={() => void m.component("test")}>
+                <Icon icon={K.Activity} />
+                {t.testBundle}
+              </Button>
+            </Tip>
+            {!info.current && !blocked && (
+              <Button
+                disabled={busy}
+                onClick={() =>
+                  confirmSetup(
+                    m,
+                    info,
+                    "install",
+                    t.deployTitle(install),
+                    t.deployInfo(info.local, config),
+                    t.confirmInstall,
+                  )
+                }
+              >
+                <Icon icon={K.Download} />
+                {install}
+              </Button>
+            )}
+            <MoreActions manager={m} info={info} />
+          </div>
+        </div>
+      </section>
+      {info.custom && (
+        <Note tone={info.current ? "blue" : "amber"}>
+          {info.current ? t.externalMatch : t.customConflict}
         </Note>
       )}
-      {info && !setupAction && !setupError && relevant && info.message && (
-        <Note tone="green">{t.notice(info.message)}</Note>
+      {info.conflicts.length > 0 && (
+        <Note tone="amber">
+          {info.conflicts.includes("mcp") && t.mcpDuplicate}{" "}
+          {info.conflicts.includes("plugin") && t.pluginDuplicate} {t.keepExternal}
+        </Note>
       )}
-      {info && (mcp ? <Server manager={m} info={info} /> : <Skills manager={m} info={info} />)}
+      <Tools info={info} />
+    </>
+  );
+}
+
+function SkillsPanel({ manager: m, info }: Panel) {
+  const t = useLocale();
+  const busy = !!m.setupAction;
+  const conflict = !!info.skillConflicts.length || info.modified;
+  const ready = !info.conflicts.length && info.names.every((name) => hasTools(info, name));
+  const state = skillState(info);
+  const commit = info.revision.slice(0, 8);
+  const ask = (action: "offline" | "github" | "update-skills") => {
+    const updating = action === "update-skills";
+    const source = action === "github" || info.repairFromGithub ? t.githubSource : t.bundleSource;
+    confirmSetup(
+      m,
+      info,
+      action,
+      updating ? t.updateTitle : t.skillsTitle,
+      t.installGuide(source, info.repo, commit, info.names.length, info.skillDir, info.provider),
+      updating ? t.updateRepair : t.confirmInstall,
+    );
+  };
+  return (
+    <>
+      <section className="component-card">
+        <div className="feature-line">
+          <div className="component-info">
+            <div className="feature-name">
+              <h2>{info.repo}</h2>
+              <Flag {...state}>
+                {state.label === "installed"
+                  ? t.skillsFound(info.present.length, info.names.length)
+                  : undefined}
+              </Flag>
+            </div>
+            <p className="selectable">GitHub · {info.release || info.bundled || commit}</p>
+          </div>
+          <div className="action-row">
+            {!info.owned && !conflict && ready && (
+              <>
+                <Button disabled={busy} variant="outline" onClick={() => ask("github")}>
+                  <Icon icon={K.GitBranch} />
+                  {t.installGithub}
+                </Button>
+                <Button disabled={busy} onClick={() => ask("offline")}>
+                  <Icon icon={K.Package} />
+                  {t.offline}
+                </Button>
+              </>
+            )}
+            {info.owned && info.needsUpdate && ready && !conflict && (
+              <Button disabled={busy} onClick={() => ask("update-skills")}>
+                {t.updateRepair}
+              </Button>
+            )}
+            {(info.owned || conflict || !ready) && (
+              <Button variant="outline" disabled={busy} onClick={() => void m.component("check")}>
+                <Icon icon={K.RotateCw} />
+                {t.checkUpdates}
+              </Button>
+            )}
+            <MoreActions manager={m} info={info} skills />
+          </div>
+        </div>
+      </section>
+      {conflict && (
+        <Note tone="amber">
+          {info.modified ? t.editedGuides : t.manualHelp} {info.skillConflicts.join(", ")}
+        </Note>
+      )}
+      {info.disabledSkills.length > 0 && (
+        <Note tone="amber">
+          {t.disabledGuides} {info.disabledSkills.join(", ")}
+        </Note>
+      )}
+      {!ready && (
+        <Note>
+          {info.conflicts.length ? t.mcpConflict : t.needConnection}
+          <button type="button" className="text-link" onClick={() => m.setPage("mcp")}>
+            {t.manageMcp}
+          </button>
+        </Note>
+      )}
+      <Guides info={info} />
+    </>
+  );
+}
+
+export function Setup({ manager: m, page }: Props & { page: "mcp" | "skills" }) {
+  const t = useLocale();
+  const info = m.info;
+  return (
+    <div className="secondary-page setup">
+      <PageHeader title={t[page]}>{!info && <Refresh manager={m} />}</PageHeader>
+      <Feedback manager={m} />
+      {info ? (
+        page === "mcp" ? (
+          <ServerPanel manager={m} info={info} />
+        ) : (
+          <SkillsPanel manager={m} info={info} />
+        )
+      ) : m.setupAction ? (
+        <Loading text={t.inspecting} />
+      ) : null}
     </div>
   );
 }

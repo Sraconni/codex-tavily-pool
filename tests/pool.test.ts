@@ -11,8 +11,10 @@ import {
   quota,
   skillState,
   totals,
+  rotation,
+  looksLikeKey,
 } from "../src/lib/pool";
-import type { KeyRow, Meter, Snapshot, ComponentInfo } from "../src/lib/api";
+import type { KeyRow, Meter, Snapshot } from "../src/lib/api";
 import { errorText } from "../src/lib/api";
 
 const valid: Meter = {
@@ -35,6 +37,8 @@ const key: KeyRow = {
   until: 0,
   reason: "",
   meter: valid,
+  team: "",
+  activity: { lastStatus: "", lastUsed: 0, knownCost: 0, priced: 0 },
 };
 
 describe("usage", () => {
@@ -67,20 +71,64 @@ describe("usage", () => {
     expect(filterRows(list, "team", "verified")).toHaveLength(0);
     expect(filterRows(list, "", "attention")).toHaveLength(0);
     expect(nextName(list, "密钥")).toBe("密钥 02");
-    expect(totals(list)).toEqual([6, 4, 0, 2, 2]);
+    expect(
+      totals({ keys: list, channels: ["search", "extract", "map", "crawl", "research"] } as Snapshot),
+    ).toEqual([6, 4, 0, 2, 2]);
   });
 });
 
 it("never reflects keys or serialized IPC errors", () => {
   expect(errorText("HTTP tvly-should-not-show")).not.toContain("tvly");
   expect(errorText({ token: "private" })).not.toContain("private");
-  expect(errorText("密钥库不可用")).toBe("密钥库不可用");
+  expect(errorText("请先刷新接入信息。")).toBe("请先刷新接入信息。");
+  expect(errorText("ABCDEF1234567890-1234")).not.toContain("ABCDEF");
+  expect(errorText("请先刷新接入信息。secret")).not.toContain("secret");
+  expect(looksLikeKey("1234abcd-abc0-4321-8888-abcd1234abcd")).toBe(true);
 });
 
-it("prioritizes migration and custom component status", () => {
-  const info = { owned: true, manual: 6, market: true, custom: true, managed: true } as ComponentInfo;
-  expect(skillState(info).label).toBe("marketplace");
+it("distinguishes external connections, collisions and partial skills", () => {
+  const info = {
+    owned: true,
+    conflicts: [],
+    skillConflicts: [],
+    custom: true,
+    managed: false,
+    current: false,
+    active: true,
+    modified: false,
+    missing: false,
+    needsUpdate: false,
+  };
+  expect(skillState(info).label).toBe("installed");
   expect(mcpState(info).label).toBe("configConflict");
-  expect(skillState({ ...info, cleanup: true }).label).toBe("pendingCleanup");
-  expect(mcpState({ ...info, custom: false, migrate: true }).label).toBe("legacy");
+  expect(mcpState({ ...info, current: true }).label).toBe("external");
+  expect(mcpState({ ...info, current: true, conflicts: ["plugin"] }).label).toBe("configConflict");
+  expect(skillState({ ...info, missing: true }).label).toBe("repair");
+  expect(skillState({ ...info, modified: true }).label).toBe("configConflict");
+});
+
+it("rotates each Exa tool separately and skips keys on cooldown", () => {
+  const keys = ["a", "b", "c", "d"].map((id, i) => ({
+    ...key,
+    id,
+    calls: [i, i + 1],
+    meter: null,
+    until: i === 1 ? 55 : 0,
+    enabled: i !== 3,
+  }));
+  const data = {
+    keys,
+    provider: "exa",
+    channels: ["search", "contents"],
+    next: ["c", "a"],
+    statsOnline: true,
+    globalUntil: 0,
+  } as Snapshot;
+  expect(rotation(data, 0, 48).map((row) => row.id)).toEqual(["c", "a"]);
+  expect(rotation(data, 1, 48).map((row) => row.id)).toEqual(["a", "c"]);
+  expect(rotation(data, 0, 56).map((row) => row.id)).toEqual(["c", "a", "b"]);
+  expect(totals(data)).toEqual([6, 10]);
+  expect(rotation({ ...data, statsOnline: false }, 0, 56)).toEqual([]);
+  expect(rotation({ ...data, globalUntil: 61 }, 1, 60)).toEqual([]);
+  expect(keyState({ ...keys[0], activity: { ...key.activity, lastStatus: "ok" } }).label).toBe("ready");
 });

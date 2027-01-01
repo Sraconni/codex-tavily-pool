@@ -1,4 +1,5 @@
 //! OS-bound encryption and compare-before-replace writes shared by the vault and usage cache.
+use crate::provider::Provider;
 use serde::{de::DeserializeOwned, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -19,7 +20,7 @@ use windows_sys::Win32::{
 use zeroize::{Zeroize, Zeroizing};
 
 pub type Result<T> = std::result::Result<T, String>;
-pub const INVALID: &str = "无法识别本地数据格式，已保留原文件。请检查密钥库或使用原版管理器。";
+pub const INVALID: &str = "无法识别本地数据格式，已保留原文件。请检查密钥库。";
 pub const CHANGED: &str = "数据已在其他窗口变更。请刷新后重试，未覆盖原文件。";
 const DENIED: &str = "无法安全读写本地数据，请检查文件权限和磁盘空间。";
 const CRYPTO: &str = "Windows 无法解密或保护本地数据，请使用创建密钥库的账户。";
@@ -122,35 +123,45 @@ pub fn seal<T: Serialize>(value: &T) -> Result<Vec<u8>> {
 #[derive(Clone)]
 pub struct Store {
     pub root: PathBuf,
+    pub provider: Provider,
+    base: PathBuf,
 }
 
 impl Store {
     pub fn new(app_dir: PathBuf) -> Self {
+        Self::at(app_dir, Provider::Tavily)
+    }
+
+    fn at(base: PathBuf, provider: Provider) -> Self {
         Self {
-            root: app_dir.join("data"),
+            root: base.join("data").join(provider.id()),
+            provider,
+            base,
         }
     }
 
+    pub fn for_provider(&self, provider: Provider) -> Self {
+        Self::at(self.base.clone(), provider)
+    }
+
     pub fn app_dir(&self) -> &Path {
-        self.root
-            .parent()
-            .expect("a store has an application directory")
+        &self.base
     }
 
-    pub fn previous(&self) -> Result<PathBuf> {
-        Ok(self.app_dir().parent().ok_or(DENIED)?.join("TavilyCodex"))
-    }
-
-    pub fn ensure(&self) -> Result<()> {
+    pub fn validate_path(&self) -> Result<()> {
         regular(self.app_dir())?;
-        regular(&self.root)?;
-        fs::create_dir_all(&self.root).map_err(|_| DENIED)?;
+        regular(&self.base.join("data"))?;
         regular(&self.root)
     }
 
+    pub fn ensure(&self) -> Result<()> {
+        self.validate_path()?;
+        fs::create_dir_all(&self.root).map_err(|_| DENIED)?;
+        self.validate_path()
+    }
+
     pub fn get(&self, name: &str) -> Result<Option<Vec<u8>>> {
-        regular(self.app_dir())?;
-        regular(&self.root)?;
+        self.validate_path()?;
         read(&self.root.join(name))
     }
 

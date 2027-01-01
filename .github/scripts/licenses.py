@@ -16,9 +16,10 @@ from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[2]
 BASELINE = ROOT / ".github/licenses.lock"
-APP = "codex-tavily-pool"
+APP = "research-switch"
 VENDOR = {"python.zip": "LICENSE.txt", "tomlkit.whl": "/LICENSE", "skills.zip": "/LICENSE"}
 SUPPLEMENTAL = (
+    "https://www.tavily.com/brand", "https://exa.ai/brand", "Copyright (c) 2025 Exa Labs",
     "Kubai Icons: third-party notices", "Lucide Icons and Contributors", "Feather",
     "shadcn/ui (adapted UI components)", "Copyright 2013 Google Inc.", "Dmitry Vyukov",
     "The Go Programming Language", "Rust standard library (MIT)",
@@ -111,6 +112,11 @@ def snapshot():
     shipped = normal | frontend
     notices = read("THIRD-PARTY-NOTICES.txt")
     check_notices(notices, shipped)
+    if read("mcp/Exa-LICENSE.txt").strip() not in notices:
+        raise ValueError("Missing Exa MCP Server license text.")
+    assets = sorted((ROOT / "src/assets/providers").glob("*.svg"))
+    if len(assets) != 4 or any(path.name not in notices for path in assets):
+        raise ValueError("Review the provider marks and their attributions.")
     lines = [
         "# Reviewed Windows x64 dependency licenses. See .github/scripts/licenses.py.",
         "# Graph hashes include build tools, optional dependencies and other platforms.",
@@ -118,6 +124,8 @@ def snapshot():
         "package-lock.json " + fingerprint(npm),
         "THIRD-PARTY-NOTICES.txt " + sha256(notices.encode()).hexdigest(),
         *vendor_notices(notices),
+        *(f"src/assets/providers/{p.name} {sha256(p.read_bytes()).hexdigest()}" for p in assets),
+        "mcp/exa-source.md " + sha256((ROOT / "mcp/exa-source.md").read_bytes()).hexdigest(),
     ]
     for title, mapping in [
         ("Windows normal dependencies", normal),

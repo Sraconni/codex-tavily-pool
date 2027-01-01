@@ -1,4 +1,5 @@
 use crate::{
+    provider::Provider,
     runtime,
     storage::{now, Result, Store, CHANGED},
     usage::{self, Cache},
@@ -9,7 +10,7 @@ use std::{
     fs::File,
     io::Read,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicU8, Ordering},
         Arc, Mutex, MutexGuard,
     },
 };
@@ -23,7 +24,7 @@ const FAILED: &str = "操作未完成，请刷新后重试。";
 fn allowed_about_link(url: &str) -> bool {
     matches!(
         url,
-        "https://github.com/Sraconni/codex-tavily-pool"
+        "https://github.com/Sraconni/research-switch"
             | "https://github.com/kubai087/kubai-icons"
             | "https://icons.kubai.design/"
     )
@@ -56,7 +57,7 @@ pub fn open_about_link(url: String) -> bool {
 #[test]
 fn only_about_links_can_open() {
     for url in [
-        "https://github.com/Sraconni/codex-tavily-pool",
+        "https://github.com/Sraconni/research-switch",
         "https://github.com/kubai087/kubai-icons",
         "https://icons.kubai.design/",
     ] {
@@ -85,6 +86,7 @@ pub enum Language {
 }
 
 struct Pending {
+    provider: Provider,
     prefix: &'static str,
     receipt: String,
     revision: String,
@@ -94,10 +96,10 @@ struct Pending {
 pub struct Native {
     pub store: Store,
     isolated: bool,
-    write: Mutex<()>,
+    write: Arc<Mutex<()>>,
     import: Mutex<Option<Pending>>,
     usage: Mutex<Option<Arc<Notify>>>,
-    pub setting_up: Arc<AtomicBool>,
+    setup_phase: Arc<AtomicU8>,
 }
 
 impl Native {
@@ -105,23 +107,39 @@ impl Native {
         Self {
             store,
             isolated,
-            write: Mutex::new(()),
+            write: Arc::default(),
             import: Mutex::new(None),
             usage: Mutex::new(None),
-            setting_up: Arc::default(),
+            setup_phase: Arc::default(),
         }
+    }
+
+    fn begin_setup(&self, action: &str) -> Result<SetupGuard> {
+        let phase = if runtime::changes_profile(action) {
+            WRITING
+        } else {
+            READING
+        };
+        self.setup_phase
+            .compare_exchange(IDLE, phase, Ordering::AcqRel, Ordering::Acquire)
+            .map_err(|_| "正在处理另一项组件操作，请稍候。")?;
+        Ok(SetupGuard(self.setup_phase.clone()))
+    }
+
+    pub fn prevents_close(&self) -> bool {
+        self.setup_phase.load(Ordering::Acquire) == WRITING
     }
 
     fn write_lock(&self) -> Result<MutexGuard<'_, ()>> {
         self.write.lock().map_err(|_| FAILED.into())
     }
 
-    fn save(&self, revision: &str, change: Change) -> Result<Snapshot> {
+    fn save(&self, provider: Provider, revision: &str, change: Change) -> Result<Snapshot> {
         let _lock = self.write_lock()?;
         if self.usage.lock().map_err(|_| FAILED)?.is_some() {
             return Err("请先停止用量检测。".into());
         }
-        self.store.change(revision, change)
+        self.store.for_provider(provider).change(revision, change)
     }
 }
 
@@ -134,24 +152,25 @@ pub struct Profile {
 #[tauri::command]
 pub fn profile(app: State<'_, Native>) -> Profile {
     Profile {
-        data: app.store.root.display().to_string(),
+        data: app.store.app_dir().join("data").display().to_string(),
         isolated: app.isolated,
     }
 }
 
 #[tauri::command]
-pub async fn snapshot(app: State<'_, Native>) -> Result<Snapshot> {
+pub async fn snapshot(app: State<'_, Native>, provider: Provider) -> Result<Snapshot> {
     let _lock = app.write_lock()?;
-    app.store.snapshot()
+    app.store.for_provider(provider).snapshot()
 }
 
 #[tauri::command]
 pub async fn change_key(
     app: State<'_, Native>,
+    provider: Provider,
     revision: String,
     change: Change,
 ) -> Result<Snapshot> {
-    app.save(&revision, change)
+    app.save(provider, &revision, change)
 }
 
 #[derive(Serialize)]
@@ -165,13 +184,22 @@ pub struct Preview {
 pub async fn choose_import(
     window: tauri::Window,
     app: State<'_, Native>,
+    provider: Provider,
     revision: String,
     language: Language,
 ) -> Result<Option<Preview>> {
     *app.import.lock().map_err(|_| FAILED)? = None;
     let (title, filter, prefix) = match language {
-        Language::Chinese => ("导入 Tavily 密钥", "UTF-8 文本文件", "密钥"),
-        Language::English => ("Import Tavily keys", "UTF-8 text files", "Key"),
+        Language::Chinese => (
+            format!("导入 {} 密钥", provider.label()),
+            "UTF-8 文本文件",
+            "密钥",
+        ),
+        Language::English => (
+            format!("Import {} keys", provider.label()),
+            "UTF-8 text files",
+            "Key",
+        ),
     };
     let mut dialog = rfd::AsyncFileDialog::new()
         .set_title(title)
@@ -206,10 +234,14 @@ pub async fn choose_import(
     .await
     .map_err(|_| FAILED)??;
     let text = std::str::from_utf8(&bytes).map_err(|_| "请将文件保存为 UTF-8 编码后重试。")?;
-    let (tokens, skipped) = app.store.prepare_import(&revision, text)?;
+    let (tokens, skipped) = app
+        .store
+        .for_provider(provider)
+        .prepare_import(&revision, text)?;
     let receipt = uid();
     let count = tokens.len();
     *app.import.lock().map_err(|_| FAILED)? = Some(Pending {
+        provider,
         prefix,
         receipt: receipt.clone(),
         revision,
@@ -241,6 +273,7 @@ pub async fn finish_import(
         return Ok(None);
     }
     app.save(
+        pending.provider,
         &pending.revision,
         Change::Import {
             prefix: pending.prefix.into(),
@@ -266,7 +299,16 @@ pub struct Checked {
 }
 
 #[tauri::command]
-pub async fn check_key(app: State<'_, Native>, revision: String, id: String) -> Result<Checked> {
+pub async fn check_key(
+    app: State<'_, Native>,
+    provider: Provider,
+    revision: String,
+    id: String,
+) -> Result<Checked> {
+    // The Tavily usage endpoint must never receive an Exa secret.
+    if provider != Provider::Tavily {
+        return Err("Exa 仅显示本机调用记录。".into());
+    }
     let cancel = Arc::new(Notify::new());
     {
         let mut running = app.usage.lock().map_err(|_| FAILED)?;
@@ -322,24 +364,54 @@ pub fn stop_check(app: State<'_, Native>) {
     }
 }
 
-struct SetupGuard(Arc<AtomicBool>);
+// All component tasks are serialized. Only profile mutations need to delay exit.
+const IDLE: u8 = 0;
+const READING: u8 = 1;
+const WRITING: u8 = 2;
+struct SetupGuard(Arc<AtomicU8>);
 impl Drop for SetupGuard {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
+        self.0.store(IDLE, Ordering::Release);
     }
 }
 
-#[tauri::command]
-pub async fn component(app: State<'_, Native>, action: String) -> Result<serde_json::Value> {
-    if app.setting_up.swap(true, Ordering::AcqRel) {
-        return Err("正在处理另一项组件操作，请稍候。".into());
+#[test]
+fn setup_serializes_reads_and_writes_but_only_blocks_exit_during_writes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = Native::new(Store::new(tmp.path().join("sandbox")), true);
+    for action in ["inspect", "test", "check"] {
+        let _read = app.begin_setup(action).unwrap();
+        assert!(!app.prevents_close());
+        assert!(app.begin_setup("install").is_err());
     }
-    let guard = SetupGuard(app.setting_up.clone());
-    let store = app.store.clone();
+    for action in ["upgrade", "install", "update-skills", "preference-on"] {
+        let _write = app.begin_setup(action).unwrap();
+        assert!(app.prevents_close());
+        assert!(app.begin_setup("inspect").is_err());
+        assert!(app.prevents_close());
+    }
+    assert!(!app.prevents_close());
+}
+
+#[tauri::command]
+pub async fn component(
+    app: State<'_, Native>,
+    provider: Provider,
+    action: String,
+    review: Option<String>,
+) -> Result<serde_json::Value> {
+    let guard = app.begin_setup(&action)?;
+    let writes = app.write.clone();
+    let store = app.store.for_provider(provider);
     let isolated = app.isolated;
     spawn_blocking(move || {
         let _guard = guard;
-        runtime::run(&store, &action, isolated)
+        let _upgrade = if action == "upgrade" {
+            Some(writes.lock().map_err(|_| FAILED)?)
+        } else {
+            None
+        };
+        runtime::run(&store, &action, isolated, review.as_deref())
     })
     .await
     .map_err(|_| FAILED)?

@@ -2,7 +2,6 @@ import type { Dictionary } from "../i18n/zh-CN";
 import type { ComponentInfo, KeyRow, Meter, Snapshot } from "./api";
 import { now, sum } from "./utils";
 
-export const channels = ["search", "extract", "map", "crawl", "research"] as const;
 export const filters = [
   "all",
   "enabled",
@@ -54,10 +53,30 @@ export function meterStatus(value?: string) {
   return storedStates[value as keyof typeof storedStates];
 }
 
-export function keyState(key: KeyRow, time = now()) {
+const recentStates = {
+  ok: "ready",
+  partial: "partial",
+  auth: "invalid",
+  denied: "forbidden",
+  budget: "creditLimit",
+  rate: "rateLimited",
+  unavailable: "serverError",
+  bad_input: "invalidRequest",
+  pending: "pendingCall",
+} as const;
+export function recentState(status: string) {
+  return Object.hasOwn(recentStates, status) ? recentStates[status as keyof typeof recentStates] : "noCalls";
+}
+
+export function keyState(key: KeyRow, time = now(), supportsUsage = true) {
   if (!key.enabled) return { label: "disabled", tone: "muted" } as const;
   if (key.until > time) return { label: "cooldown", tone: "amber" } as const;
-  if (!key.meter) return { label: "unchecked", tone: "muted" } as const;
+  if (!key.meter && key.activity?.lastStatus) {
+    const label = recentState(key.activity.lastStatus);
+    const tone = label === "ready" ? "green" : label === "invalid" ? "danger" : "amber";
+    return { label, tone } as const;
+  }
+  if (!key.meter) return { label: supportsUsage ? "unchecked" : "enabled", tone: "muted" } as const;
   if (key.meter.Status !== "有效")
     return {
       label: meterStatus(key.meter.Status),
@@ -83,7 +102,10 @@ export function filterRows(keys: KeyRow[], query: string, filter: Filter, time =
       case "cooldown":
         return k.until > time;
       case "attention":
-        return k.until > time || (k.meter && !isValid(k));
+        return (
+          k.until > time ||
+          (k.meter ? !isValid(k) : !!k.activity?.lastStatus && k.activity.lastStatus !== "ok")
+        );
       default:
         return true;
     }
@@ -96,6 +118,7 @@ const cooldownReasons = {
   "plan or unconfirmed limit": "sharedLimit",
   "paygo cap": "payGoLimit",
   "rate limit": "tooFrequent",
+  "team limit": "teamLimit",
   "service unavailable": "unavailable",
 } as const;
 export function cooldownReason(tag: string) {
@@ -104,8 +127,16 @@ export function cooldownReason(tag: string) {
     : "temporaryPause";
 }
 
-export function totals(keys: KeyRow[]) {
-  return channels.map((_, i) => sum(keys.map((key) => key.calls[i])));
+export function totals(data: Snapshot) {
+  return data.channels.map((_, i) => sum(data.keys.map((key) => key.calls[i])));
+}
+
+// Display the same cyclic order as the local MCP, including cooldowns and the saved pointer.
+export function rotation(data: Snapshot, index: number, time = now()) {
+  if (!data.statsOnline || data.globalUntil > time) return [];
+  const keys = data.keys.filter((key) => key.enabled && key.until <= time);
+  const start = keys.findIndex((k) => k.id === data.next[index]);
+  return start < 0 ? [] : keys.slice(start).concat(keys.slice(0, start));
 }
 export function nextLabel(
   data: Snapshot,
@@ -116,26 +147,33 @@ export function nextLabel(
   if (data.globalUntil > now()) return t.serverPaused;
   return data.keys.find((k) => k.id === data.next[channel])?.name ?? t.noneReady;
 }
+export function looksLikeKey(value: string) {
+  return /tvly-|[a-z0-9_.-]{32,}/i.test(value);
+}
+
 export function nextName(keys: KeyRow[], prefix: string) {
   let n = 1;
   const candidate = () => prefix + " " + String(n).padStart(2, "0");
   while (keys.some((k) => k.name === candidate())) n++;
   return candidate();
 }
-export function mcpState(info: ComponentInfo) {
-  if (info.custom || info.conflicts) return { label: "configConflict", tone: "danger" } as const;
-  if (info.migrate) return { label: "legacy", tone: "amber" } as const;
-  if (info.current && info.found && !info.muted) return { label: "needsCheck", tone: "amber" } as const;
-  if (info.current) return { label: "enabled", tone: "green" } as const;
+export function mcpState(
+  info: Pick<ComponentInfo, "conflicts" | "custom" | "current" | "managed" | "active">,
+) {
+  if (info.conflicts.length || (info.custom && !info.current))
+    return { label: "configConflict", tone: "danger" } as const;
+  if (info.current) return { label: info.custom ? "external" : "enabled", tone: "green" } as const;
   if (info.managed) return { label: info.active ? "updatable" : "inactive", tone: "amber" } as const;
   return { label: "notInstalled", tone: "muted" } as const;
 }
 
-export function skillState(info: ComponentInfo) {
-  if (info.cleanup) return { label: "pendingCleanup", tone: "amber" } as const;
-  if (info.market) return { label: "marketplace", tone: "amber" } as const;
-  if (info.owned && info.manual === 6) return { label: "installed", tone: "green" } as const;
-  if (info.owned) return { label: "repair", tone: "amber" } as const;
-  if (info.manual) return { label: "manual", tone: "muted" } as const;
+export function skillState(
+  info: Pick<ComponentInfo, "skillConflicts" | "modified" | "missing" | "needsUpdate" | "owned">,
+) {
+  if (info.skillConflicts.length || info.modified)
+    return { label: "configConflict", tone: "danger" } as const;
+  if (info.missing) return { label: "repair", tone: "amber" } as const;
+  if (info.needsUpdate) return { label: "updatable", tone: "amber" } as const;
+  if (info.owned) return { label: "installed", tone: "green" } as const;
   return { label: "notInstalled", tone: "muted" } as const;
 }

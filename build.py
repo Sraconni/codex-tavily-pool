@@ -1,14 +1,14 @@
 """Build or test the Windows manager without installing anything globally."""
 import argparse
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 BUILD = ROOT / "build"
-EXE = "codex-tavily-pool.exe"
+EXE = "research-switch.exe"
 
 
 def local_directory(folder):
@@ -74,6 +74,7 @@ def main():
         run(cargo, "test", "--locked", "--manifest-path", "src-tauri/Cargo.toml")
         run(sys.executable, "-B", "tests/test_release.py")
         run(sys.executable, "-B", "tests/test_router.py")
+        run(sys.executable, "-B", "tests/test_exa.py")
         run(sys.executable, "-B", "tests/integration.py")
         run(npm, "run", "test:ui")
     else:

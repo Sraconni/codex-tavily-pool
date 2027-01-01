@@ -22,6 +22,29 @@ describe("localization", () => {
     expect(en.timestamp(time)).toBe("Apr 26 17:30");
     expect(en.timestamp(NaN)).toBe("—");
   });
+  it("uses client wording for shared actions and names Codex for changes to its profile", () => {
+    for (const t of [zh, en]) {
+      const restart = [
+        t.mcpInstalled,
+        t.mcpRemoved,
+        t.keepData,
+        t.skillsInstalled,
+        t.skillsUpdated,
+        t.skillsRemoved,
+      ];
+      for (const message of restart) {
+        expect(message).toContain(t === zh ? "重启客户端" : "Restart your client");
+      }
+      expect(t.viewClients).toContain(t.clients);
+      expect(t.checkSettings).toContain(t.clients);
+      for (const message of [t.inspecting, t.prefUpdated, t.disabledGuides, ...restart]) {
+        expect(message).not.toMatch(/Codex|Claude Code|AI agents?|AI 智能体/i);
+      }
+      expect(t.deployInfo("server", "config.toml")).toContain("Codex");
+      expect(t.uninstallHelp("server")).toContain("Codex");
+      expect(t.upgradeBody).toContain("Codex");
+    }
+  });
   it("translates all stored meter statuses without interpreting names as messages", () => {
     const states = [
       "有效",
@@ -46,29 +69,25 @@ describe("localization", () => {
     expect(nextName(keys, en.keyPrefix)).toBe("Key 02");
     expect(nextName(keys, zh.keyPrefix)).toBe("密钥 01");
   });
-  it("translates native messages with variable fields and combined cleanup notices", () => {
-    expect(englishNotice("内置服务握手成功，工具 5/5。可读取 1 把启用密钥。")).toBe(
-      "Local handshake successful. 5/5 tools verified. 1 enabled key accessible.",
-    );
-    expect(englishNotice("内置服务握手成功，工具 5/5。尚无启用的密钥。")).toContain("No keys are enabled");
+  it("only translates supported native errors with bounded parameters", () => {
     expect(englishNotice("第 12 行不是完整密钥，未导入任何内容。")).toContain("line 12");
     expect(englishNotice("没有可新增的密钥。已跳过 4 个重复项。")).toContain("skipped: 4");
-    expect(englishNotice("已安装 6 个官方 Skills（2.4.3）。请重新打开 Codex 以加载。")).toContain("2.4.3");
-    expect(englishNotice("GitHub 有新提交 012defab。请确认版本后更新。")).toContain("012defab");
     expect(englishNotice("GitHub 返回 HTTP 502，未安装。请检查网络后重试。")).toContain("HTTP 502");
-    expect(
-      englishNotice(
-        "本地 MCP 已卸载。已保留手动编辑的搜索偏好。请完全退出并重新打开 Codex。旧缓存暂时保留，请退出 Codex 后清理。",
-      ),
-    ).toBe(
-      "Local MCP uninstalled. Your edited search preference was kept. Quit and reopen Codex. Previous cache retained. Quit Codex before cleanup.",
-    );
     expect(englishNotice("unknown unsafe payload")).toBe(en.notice("操作未完成，请刷新后重试。"));
+    expect(englishNotice("请输入完整的 Exa API Key。")).toContain("Exa");
+    expect(en.usd(0.0045)).toBe("$0.0045");
+    expect(zh.nextTool(zh.contents)).toBe("下次网页读取");
   });
   it("keeps fixed Rust and Python feedback covered as the native protocol evolves", () => {
     const sources = ["commands", "vault", "storage", "usage", "health", "runtime"]
       .map((file) => `src-tauri/src/${file}.rs`)
-      .concat(["mcp/manage.py", "mcp/github.py", "mcp/market.py"]);
+      .concat([
+        "mcp/manage.py",
+        "mcp/github.py",
+        "mcp/local_files.py",
+        "mcp/skill_manager.py",
+        "mcp/migration.py",
+      ]);
     for (const [message, translation] of Object.entries(nativeEnglish)) {
       expect(englishNotice(message)).toBe(translation);
       expect(translation).not.toMatch(/\p{Script=Han}/u);

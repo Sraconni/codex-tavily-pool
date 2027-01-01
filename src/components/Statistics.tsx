@@ -1,7 +1,7 @@
 import { useLocale } from "@/i18n";
 import { useState } from "react";
 import type { Manager } from "@/hooks/useManager";
-import { channels, nextLabel, totals } from "@/lib/pool";
+import { nextLabel, totals } from "@/lib/pool";
 import { sum } from "@/lib/utils";
 import { Loading, VaultError } from "./Pool";
 import { Icon, IconButton, Note, PageHeader, Tip } from "./ui/core";
@@ -9,11 +9,13 @@ import * as K from "./icons";
 
 export function Statistics({ manager: m }: { manager: Manager }) {
   const t = useLocale();
-  const [sort, setSort] = useState<number>(channels.length);
+  const [sort, setSort] = useState<number>();
   const [asc, setAsc] = useState(false);
   if (m.vaultError) return <VaultError manager={m} />;
   const data = m.data;
   if (!data) return <Loading text={t.readingHistory} />;
+  const channels = data.channels;
+  const sortIndex = sort ?? channels.length;
   if (!data.statsOnline) {
     return (
       <div className="secondary-page statistics">
@@ -30,18 +32,32 @@ export function Statistics({ manager: m }: { manager: Manager }) {
     );
   }
 
-  const counts = totals(data.keys);
+  const counts = totals(data);
+  const priced = sum(data.keys.map((key) => key.activity.priced));
+  const cost = sum(data.keys.map((key) => key.activity.knownCost));
   const max = Math.max(1, ...counts);
   const sorted = data.keys
     .map((key) => ({ key, values: [...key.calls, sum(key.calls)] }))
-    .sort((a, b) => (asc ? 1 : -1) * (a.values[sort] - b.values[sort]));
+    .sort((a, b) => (asc ? 1 : -1) * (a.values[sortIndex] - b.values[sortIndex]));
   return (
     <div className="secondary-page statistics">
-      <PageHeader title={t.statistics} />
-      <Tip text={t.countHelp}>
+      <PageHeader title={t.statistics}>
+        <IconButton
+          label={t.refreshLocal}
+          icon={K.RotateCw}
+          spin={m.refreshing}
+          onClick={() => void m.refresh(true)}
+        />
+      </PageHeader>
+      <Tip text={m.provider === "exa" && priced ? t.costHelp(priced, sum(counts)) : t.countHelp}>
         <div className="usage-total" tabIndex={0}>
           <strong>{t.number(sum(counts))}</strong>
           <span>{t.totalCalls}</span>
+          {m.provider === "exa" && priced > 0 && (
+            <span className="stat-price">
+              {t.knownCost}　{t.usd(cost)}
+            </span>
+          )}
         </div>
       </Tip>
       <table className="stat-table tool-usage" aria-label={t.rotation}>
@@ -87,16 +103,20 @@ export function Statistics({ manager: m }: { manager: Manager }) {
             <tr>
               <th scope="col">{t.keyName}</th>
               {[...channels.map((channel) => t[channel]), t.total].map((c, i) => (
-                <th key={c} scope="col" aria-sort={sort === i ? (asc ? "ascending" : "descending") : "none"}>
+                <th
+                  key={c}
+                  scope="col"
+                  aria-sort={sortIndex === i ? (asc ? "ascending" : "descending") : "none"}
+                >
                   <button
                     type="button"
                     onClick={() => {
-                      setAsc(sort === i ? !asc : false);
+                      setAsc(sortIndex === i ? !asc : false);
                       setSort(i);
                     }}
                   >
                     {c}
-                    {sort === i && (
+                    {sortIndex === i && (
                       <Icon
                         icon={K.ArrowDown}
                         size={12}

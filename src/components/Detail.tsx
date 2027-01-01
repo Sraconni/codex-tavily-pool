@@ -1,23 +1,19 @@
 import { useLocale } from "@/i18n";
 import { m } from "motion/react";
-import type { KeyRow, Snapshot } from "@/lib/api";
+import type { KeyRow, Snapshot, Tool } from "@/lib/api";
 import type { Manager } from "@/hooks/useManager";
-import { channels, cooldownReason, keyState, quota, meterStatus } from "@/lib/pool";
+import { recentState, cooldownReason, keyState, quota, meterStatus } from "@/lib/pool";
 import { cn, now, sum } from "@/lib/utils";
 import { Avatar, Button, Flag, Icon, IconButton, Note, Switch, Tip } from "./ui/core";
 import * as K from "./icons";
 
-export function Mask({ row, compact }: { row: KeyRow; compact?: boolean }) {
-  return (
-    <span className="mask">
-      {compact ? "" : "tvly-"}•••• {row.suffix}
-    </span>
-  );
+export function Mask({ row }: { row: KeyRow }) {
+  return <span className="mask">••••　{row.suffix}</span>;
 }
 
-export function Distribution({ calls, scale }: { calls: number[]; scale?: number }) {
+export function Distribution({ calls, channels }: { calls: number[]; channels: Tool[] }) {
   const t = useLocale();
-  const max = scale ?? Math.max(...calls, 1);
+  const max = Math.max(...calls, 1);
   return (
     <section className="distribution">
       <div className="section-line">
@@ -120,6 +116,35 @@ function Usage({ row }: { row: KeyRow }) {
   );
 }
 
+export function ExaUsage({ row }: { row: KeyRow }) {
+  const t = useLocale();
+  const { lastUsed, lastStatus, priced, knownCost } = row.activity;
+  return (
+    <section className="usage-panel exa-usage">
+      <div className="section-line">
+        <span>{t.teamName}</span>
+        <strong>{row.team || t.defaultTeam}</strong>
+      </div>
+      <div className="section-line">
+        <span>{t.lastCall}</span>
+        <strong>{lastUsed ? t.timestamp(lastUsed) : t.noCalls}</strong>
+      </div>
+      {lastStatus && (
+        <div className="section-line">
+          <span>{t.result}</span>
+          <strong>{lastStatus === "ok" ? t.success : t[recentState(lastStatus)]}</strong>
+        </div>
+      )}
+      <Tip text={t.costHelp(priced, sum(row.calls))}>
+        <div className="section-line" tabIndex={0}>
+          <span>{t.knownCost}</span>
+          <strong>{priced ? t.usd(knownCost) : "—"}</strong>
+        </div>
+      </Tip>
+    </section>
+  );
+}
+
 export function Detail({
   row,
   manager: mgr,
@@ -134,7 +159,7 @@ export function Detail({
   const t = useLocale();
   const checking = mgr.progress?.id === row.id;
   const paused = row.until > now();
-  const next = data.globalUntil <= now() && data.next[0] === row.id;
+  const next = data.globalUntil <= now() && data.next[mgr.toolIndex] === row.id;
   return (
     <>
       <div className="detail-header">
@@ -150,7 +175,7 @@ export function Detail({
             </Tip>
             <Mask row={row} />
           </div>
-          <Flag {...keyState(row)} />
+          <Flag {...keyState(row, now(), mgr.service.usage)} />
           <Switch
             checked={row.enabled}
             aria-label={t.rotate}
@@ -158,7 +183,7 @@ export function Detail({
             onCheckedChange={() => mgr.toggle(row)}
           />
         </div>
-        <Usage row={row} />
+        {mgr.service.usage ? <Usage row={row} /> : <ExaUsage row={row} />}
         {!row.enabled ? (
           <Note>{t.disabledNote}</Note>
         ) : paused ? (
@@ -166,17 +191,23 @@ export function Detail({
         ) : (
           next && (
             <Note tone="blue" icon={K.Repeat}>
-              {t.nextNote}
+              {t.nextNote(t[data.channels[mgr.toolIndex]])}
             </Note>
           )
         )}
-        {data.statsOnline ? <Distribution calls={row.calls} /> : <Note tone="amber">{t.noStats}</Note>}
+        {data.statsOnline ? (
+          <Distribution calls={row.calls} channels={data.channels} />
+        ) : (
+          <Note tone="amber">{t.noStats}</Note>
+        )}
       </div>
       <div className="detail-actions">
-        <Button disabled={mgr.working} onClick={() => void mgr.check(row)}>
-          <Icon icon={checking ? K.LoaderCircle : K.Activity} className={checking ? "spin" : ""} />
-          {checking ? t.checking : t.checkKey}
-        </Button>
+        {mgr.service.usage && (
+          <Button disabled={mgr.working} onClick={() => void mgr.check(row)}>
+            <Icon icon={checking ? K.LoaderCircle : K.Activity} className={checking ? "spin" : ""} />
+            {checking ? t.checking : t.checkKey}
+          </Button>
+        )}
         <Button variant="outline" disabled={mgr.working} onClick={() => mgr.open({ kind: "edit", key: row })}>
           <Icon icon={K.Pencil} />
           {t.edit}

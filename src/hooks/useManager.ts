@@ -4,7 +4,9 @@ import {
   api,
   errorText,
   type Change,
-  type ComponentInfo,
+  type Provider,
+  type ProviderPage,
+  services,
   type ImportPreview,
   type KeyRow,
   type Profile,
@@ -14,15 +16,18 @@ import {
 import type { Language, Locale } from "@/i18n";
 import { locales } from "@/i18n";
 import { isValid, meterStatus } from "@/lib/pool";
+import { useIntegrations } from "./useIntegrations";
 import { now } from "@/lib/utils";
 
-export type Page = "pool" | "statistics" | "mcp" | "skills" | "settings";
+export type Page = ProviderPage | "clients" | "settings";
 type Toast = { message: (t: Locale) => string; warning: boolean };
 export type ConfirmSetup = {
   kind: "setup";
   title: string;
   body: string;
   action: SetupAction;
+  provider: Provider;
+  review: string;
   accept: string;
   danger?: boolean;
 };
@@ -38,10 +43,11 @@ export function useManager(language: Language) {
   const [data, setData] = useState<Snapshot>();
   const [profile, setProfile] = useState<Profile>();
   const [vaultError, setVaultError] = useState("");
-  const [info, setInfo] = useState<ComponentInfo>();
-  const [setupAction, setSetupAction] = useState<SetupAction | null>(null);
-  const [setupError, setSetupError] = useState("");
-  const [lastAction, setLastAction] = useState<SetupAction | null>(null);
+  const [provider, setProvider] = useState<Provider>("tavily");
+  const service = services[provider];
+  const { connections, errors, lastAction, setupAction, configuring, run } = useIntegrations();
+  const info = connections[provider];
+  const [tools, setTools] = useState({ tavily: 0, exa: 0 });
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [problem, setProblem] = useState("");
   const [progress, setProgress] = useState<Progress | null>(null);
@@ -49,11 +55,10 @@ export function useManager(language: Language) {
   const [refreshing, setRefreshing] = useState(false);
   const [toast, setToast] = useState<Toast | null>(null);
   const [reveal, setReveal] = useState<{ id: string } | null>(null);
-  const [page, setPage] = useState<Page>("pool");
+  const [page, showPage] = useState<Page>("pool");
   const epoch = useRef(0);
-  const reading = useRef(false);
+  const reading = useRef<symbol | null>(null);
   const locked = useRef(false);
-  const configuring = useRef(false);
   const stopping = useRef(false);
   const notify = useCallback(
     (message: Toast["message"], warning = false) => setToast({ message, warning }),
@@ -70,11 +75,12 @@ export function useManager(language: Language) {
   const refresh = useCallback(
     async (manual = false) => {
       if (locked.current || reading.current) return;
-      reading.current = true;
+      const request = Symbol();
+      reading.current = request;
       const start = epoch.current;
       if (manual) setRefreshing(true);
       try {
-        const view = await api.snapshot();
+        const view = await api.snapshot(provider);
         if (start !== epoch.current) return;
         setData((old) => (old && JSON.stringify(old) === JSON.stringify(view) ? old : view));
         setVaultError("");
@@ -82,55 +88,64 @@ export function useManager(language: Language) {
       } catch (err) {
         if (start === epoch.current) setVaultError(errorText(err));
       } finally {
-        reading.current = false;
-        setRefreshing(false);
-      }
-    },
-    [notify],
-  );
-
-  const component = useCallback(async (action: SetupAction) => {
-    if (configuring.current) return;
-    configuring.current = true;
-    setSetupAction(action);
-    setSetupError("");
-    try {
-      const result = await api.component(action);
-      setInfo(result);
-      setLastAction(action);
-      setDialog((d) => (d?.kind === "setup" ? null : d));
-    } catch (err) {
-      const message = errorText(err);
-      setSetupError(message);
-      setLastAction(action);
-      if (action === "inspect") setInfo(undefined);
-      else {
-        // A completed migration can leave only the cache cleanup pending.
-        // Never repeat the mutation when refreshing after an error.
-        try {
-          setInfo(await api.component("inspect"));
-        } catch {
-          setInfo(undefined);
+        if (reading.current === request) {
+          reading.current = null;
+          setRefreshing(false);
         }
       }
-      setDialog((d) => (d?.kind === "setup" ? null : d));
-    } finally {
-      configuring.current = false;
-      setSetupAction(null);
+    },
+    [notify, provider],
+  );
+
+  const component = useCallback(
+    async (action: SetupAction, target: Provider = provider, review?: string) => {
+      const ran = await run(action, target, review);
+      if (ran && action === "upgrade") {
+        if (ran.error) {
+          const reason = ran.error;
+          notify((t) => t.notice(reason), true);
+        } else {
+          notify((t) => (ran.message === "upgrade-reset" ? t.upgradeReset : t.upgraded));
+        }
+      }
+      if (ran && review) setDialog((d) => (d?.kind === "setup" ? null : d));
+    },
+    [run, provider, notify],
+  );
+
+  function setPage(next: Page, target: Provider = provider) {
+    if (
+      dialog ||
+      (target !== provider && locked.current) ||
+      (configuring.current && setupAction !== "inspect")
+    )
+      return;
+    if (target !== provider) {
+      epoch.current++;
+      reading.current = null;
+      setData(undefined);
+      setVaultError("");
+      setRefreshing(false);
+      setReveal(null);
+      setToast(null);
+      setProvider(target);
     }
-  }, []);
+    showPage(next);
+    if (next === "mcp" || next === "skills" || next === "clients" || next === "settings")
+      void component("inspect", target);
+  }
 
   useEffect(() => {
     void api
       .profile()
       .then(setProfile)
       .catch((err) => notify((t) => t.notice(errorText(err)), true));
-    void component("inspect");
+    void run("inspect", "tavily");
     const stop = listen("setup-busy", () => notify((t) => t.busy, true));
     return () => {
       void stop.then((unlisten) => unlisten());
     };
-  }, [component, notify]);
+  }, [run, notify]);
 
   useEffect(() => {
     if (dialog || working || progress) return;
@@ -154,6 +169,39 @@ export function useManager(language: Language) {
     setProblem("");
     setDialog(next);
   }
+
+  const legacy = connections.tavily?.upgrade;
+  const offerUpgrade = useCallback(() => {
+    const target = connections.tavily;
+    if (!target || (legacy !== "available" && legacy !== "resume")) return;
+    const t = locales[language];
+    open({
+      kind: "setup",
+      title: legacy === "resume" ? t.resumeUpgrade : t.upgradeTitle,
+      body: t.upgradeBody,
+      accept: legacy === "resume" ? t.resumeUpgrade : t.upgradeAccept,
+      action: "upgrade",
+      provider: "tavily",
+      review: target.review,
+    });
+  }, [connections.tavily, legacy, language]);
+
+  const offered = useRef(false);
+  useEffect(() => {
+    // Only interrupt the initial, empty view. Settings keeps a manual retry.
+    if (offered.current || !connections.tavily) return;
+    offered.current = true;
+    if (dialog || working || progress || page !== "pool" || provider !== "tavily") return;
+    if (legacy === "resume") return offerUpgrade();
+    if (legacy !== "available") return;
+    try {
+      if (localStorage.getItem("tavily-upgrade-offered")) return;
+      localStorage.setItem("tavily-upgrade-offered", "1");
+    } catch {
+      /* Settings remains available if storage is disabled. */
+    }
+    offerUpgrade();
+  }, [legacy, offerUpgrade, connections.tavily, dialog, working, progress, page, provider]);
 
   function close() {
     if (working || (dialog?.kind === "setup" && configuring.current)) return;
@@ -179,7 +227,7 @@ export function useManager(language: Language) {
   async function change(edit: Change) {
     if (!data || !begin()) return;
     try {
-      const after = await api.change(data.revision, edit);
+      const after = await api.change(provider, data.revision, edit);
       setData(after);
       if (edit.kind === "add" || edit.kind === "edit") {
         const position =
@@ -193,12 +241,16 @@ export function useManager(language: Language) {
           ? "deleted"
           : edit.kind === "add"
             ? "added"
-            : edit.kind === "edit"
-              ? "changesSaved"
-              : edit.enabled
-                ? "keyEnabled"
-                : "keyDisabled";
-      notify((t) => t[result] + (after.legacy ? t.restartLegacy : ""));
+            : edit.kind === "move"
+              ? "orderSaved"
+              : edit.kind === "setNext"
+                ? "nextSaved"
+                : edit.kind === "edit"
+                  ? "changesSaved"
+                  : edit.enabled
+                    ? "keyEnabled"
+                    : "keyDisabled";
+      notify((t) => t[result]);
     } catch (err) {
       if (dialog) setProblem(locales[language].notice(errorText(err)));
       else notify((t) => t.notice(errorText(err)), true);
@@ -215,7 +267,7 @@ export function useManager(language: Language) {
   async function chooseImport() {
     if (!data || !begin()) return;
     try {
-      const preview = await api.chooseImport(data.revision, language);
+      const preview = await api.chooseImport(provider, data.revision, language);
       if (preview) open({ kind: "import", preview });
     } catch (err) {
       notify((t) => t.notice(errorText(err)), true);
@@ -248,7 +300,7 @@ export function useManager(language: Language) {
   }
 
   async function check(single?: KeyRow) {
-    if (!data || !begin()) return;
+    if (!service.usage || !data || !begin()) return;
     stopping.current = false;
     let done = 0,
       valid = 0,
@@ -267,7 +319,7 @@ export function useManager(language: Language) {
           await delay(500);
           continue;
         }
-        const checked = await api.check(data.revision, id);
+        const checked = await api.check(provider, data.revision, id);
         result = checked.snapshot;
         setData(result);
         if (checked.completed) {
@@ -305,11 +357,26 @@ export function useManager(language: Language) {
     refreshing,
     info,
     setupAction,
-    setupError,
+    setupError: errors[provider],
+    legacy,
+    offerUpgrade,
+    connections,
+    errors,
     lastAction,
     component,
     page,
     setPage,
+    service,
+    provider,
+    selectProvider: (id: Provider) => {
+      if (id === provider) return;
+      const next =
+        page !== "settings" && page !== "clients" && services[id].pages.includes(page) ? page : "pool";
+      setPage(next, id);
+    },
+    toolIndex: tools[provider],
+    setTool: (index: number) => setTools((prev) => ({ ...prev, [provider]: index })),
+    navigationLocked: !!setupAction && setupAction !== "inspect",
     dialog,
     open,
     close,

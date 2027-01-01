@@ -1,341 +1,313 @@
-"""Run in a fresh, isolated profile with only synthetic keys and pinned offline archives."""
-from contextlib import contextmanager
-from pathlib import Path
-import hashlib
+"""Exercise the packaged 1.0.x upgrade on fake Windows credentials and profiles."""
+
+import base64
 import json
 import os
-import shutil
 import sqlite3
-import subprocess
-import zipfile
+import time
+from contextlib import ExitStack, closing, contextmanager
+from pathlib import Path
 
-import manage as m
-import migration as move
+import github
+import local_files
+import manage
+import migration as m
 import server
 
-tests = Path(__file__).resolve().parent
-home = Path(os.environ['CODEX_HOME']).parent
-local = home / 'AppData' / 'Local'
-app = server.APP_DIR
-old = move.OLD
-data = move.DATA
-assert home.name.startswith('integration-') and home.parent == tests.parent / 'build' / 'tests'
-assert app.parent == local == Path(os.environ['LOCALAPPDATA']) and old == local / 'TavilyCodex'
-assert app != old and m.HERE.parent == app / 'runtime' and data == app / 'data'
-assert m.CODEX == home / '.codex' and not m.CONFIG.exists() and not old.exists()
-assert not data.exists() and not move.JOURNAL.exists()
-web = app / 'EBWebView' / 'Preferences'
-web.parent.mkdir()
-web.write_bytes(b'keep WebView preferences')
-pool = 'a' * 24
-vault = m.encrypt(dict(id=pool, tokens=['tvly-simulation-key-1000', 'tvly-simulation-key-2000']))
-usage = m.encrypt(dict(Items={}, Sent=[123], HoldUntil=456))
-base = b'\xef\xbb\xbf# Keep this comment\nmodel = "example"\n[mcp_servers.other]\ncommand = "keep"\n'
-
-
-def passed(label):
-    print('PASS', label, flush=True)
-
-
-def reset():
-    assert web.read_bytes() == b'keep WebView preferences'
-    assert not move.JOURNAL.exists() and not move.STAGE.exists()
-    for folder in (old, data):
-        if folder.exists():
-            assert folder.resolve() == folder and folder.is_relative_to(local)
-            shutil.rmtree(folder)
-    for path in (m.CONFIG, m.AGENTS):
-        path.unlink(missing_ok=True)
-    old.mkdir()
-    (old / 'pool.dpapi').write_bytes(vault)
-    (old / 'manager-usage.dpapi').write_bytes(usage)
-
-
-def refused(code):
-    try:
-        move.migrate()
-    except move.Stop as exc:
-        assert str(exc) == code, exc
-    else:
-        raise AssertionError('migration should stop: ' + code)
+home = Path.home()
+sandbox = Path(os.environ["LOCALAPPDATA"])
+assert home.name.startswith("integration-")
+assert home.parent == Path(__file__).resolve().parents[1] / "build" / "tests"
+assert server.APP_DIR.parent == sandbox == home / "research-switch-sandbox"
+assert m.SOURCE.parent.parent == sandbox
+assert Path(os.environ["CODEX_HOME"]) == sandbox / ".codex"
+profile = manage.Profile("tavily")
+assert profile.home == sandbox / ".codex"
+profile.home.mkdir()
+m.SOURCE.mkdir(parents=True)
+old = m.SOURCE
+new = profile.root
 
 
 @contextmanager
-def replace(obj, name, value):
-    original = getattr(obj, name)
-    setattr(obj, name, value)
+def refuses():
     try:
         yield
-    finally:
-        setattr(obj, name, original)
+    except local_files.Issue:
+        return
+    raise AssertionError("Expected the upgrade to stop safely")
 
 
-def configure():
-    previous = old / 'runtime' / m.V110
-    doc = m.cfg(base)
-    m.change(doc, ['mcp_servers', m.LOCAL], dict(m.command(previous), enabled=False))
-    m.CONFIG.write_bytes(m.dump(doc, base))
-    m.AGENTS.write_bytes(b'# local preference\n')
-    record = dict(home=str(m.CODEX.resolve()), runtime=m.V110, had_config=True, had_agents=True, addition=None)
-    (old / m.RECEIPT.name).write_bytes(m.encrypt(record))
+def act(name="upgrade", who=profile):
+    return who.run(name, who.inspect()["review"])
 
 
-def ready():
-    assert not old.exists() and not move.JOURNAL.exists() and not move.STAGE.exists()
-    assert server.VAULT.read_bytes() == vault and (data / 'manager-usage.dpapi').read_bytes() == usage
-    assert web.read_bytes() == b'keep WebView preferences'
+def save(name, data):
+    (old / name).write_bytes(local_files.encrypt(data))
 
 
-move.migrate()
-assert not old.exists() and not data.exists() and not m.CONFIG.exists()
-reset()
-db = old / move.DB
-health = server.Cooldowns(db, pool)
-assert health.reserve('search', 2, set()) == 0
-health.pause(0, 3600, 'authentication')
-refused('busy')
-assert not data.exists() and (old / 'pool.dpapi').read_bytes() == vault
-# Model an unclean shutdown with committed changes still in the WAL.
-wal = old / (move.DB + '-wal')
-raw, log = db.read_bytes(), wal.read_bytes()
-assert log
-health.close()
-db.write_bytes(raw)
-wal.write_bytes(log)
-keep = old / 'notes.txt'
-keep.write_bytes(b'user file')
-move.migrate()
-assert not db.exists() and not wal.exists() and keep.read_bytes() == b'user file'
-assert not m.CONFIG.exists() and not m.RECEIPT.exists()
-move.migrate()
-health = server.Cooldowns(data / move.DB, pool)
-assert health.stats('search', 2) == {'cursor': 2, 'attempts': [1, 0]} and health.paused(0)
-health.close()
-assert server.VAULT.read_bytes() == vault
-passed('fresh profile, busy database, WAL recovery, rotation, cooldown, unknown file and idempotent restart')
+def snapshot():
+    return {p: p.read_bytes() for p in m.OLD_APP.rglob("*") if p.is_file()}
 
-reset()
-data.mkdir()
-server.VAULT.write_bytes(b'unrelated new vault')
-refused('conflict')
-assert server.VAULT.read_bytes() == b'unrelated new vault' and (old / 'pool.dpapi').read_bytes() == vault
-reset()
-db.write_bytes(b'corrupt database')
+
+assert profile.inspect()["upgrade"] == ""
+pool = "d" * 24
+fake = ["tvly-synthetic-offline-" + str(i) for i in range(3)]
+first, disabled, last = "a" * 32, "b" * 32, pool + "02"
+future = int(time.time()) + 1800
+base = dict(id=pool, tokens=[fake[0], fake[2]])
+save(m.VAULT, base)
+v0 = json.loads(server.protect(m.vault()[0], True))
+assert [k["name"] for k in v0["manager"]] == ["密钥 01", "密钥 02"]
+assert all(len(k["rid"]) == 32 for k in v0["manager"])
+save(m.VAULT, dict(
+    **base, version=1, manager=[
+        dict(rid=first, name="保留名称", disabled=None),
+        dict(rid=disabled, name="停用", disabled=fake[1], held=[4, 5, 6, 7, 8],
+             until=future, reason="rate limit"),
+        dict(rid=last, name="Short record", disabled=None),
+    ],
+))
+save(m.CACHE, dict(
+    Items={last: dict(Time=123, Status="有效", Cap=1234), "deleted": {}}, Sent=[100], HoldUntil=101,
+))
+save(m.GUIDES, dict(home=str(profile.home), commit=github.PIN, version=github.VERSION, files={
+    "../unrelated.txt": "d" * 64,
+}))
+with refuses():
+    act()
+assert not (new / m.VAULT).exists()
+guides = profile.skills.upstream()
+for name, body in guides.items():
+    path = profile.skills.folder / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(body)
+save(m.GUIDES, dict(
+    home=str(profile.home), commit=github.PIN, version=github.VERSION,
+    files={k: local_files.digest(v) for k, v in guides.items()},
+))
+with closing(sqlite3.connect(old / m.DB)) as conn:
+    conn.executescript("""
+        CREATE TABLE counts(pool,channel,slot,calls);
+        CREATE TABLE turns(pool,channel,position);
+        CREATE TABLE pauses(pool,slot,until,tag);
+    """)
+    conn.executemany("INSERT INTO counts VALUES(?,?,?,?)", [
+        (pool, "search", 0, 9), (pool, "search", 1, 14), (pool, "research", 1, 12),
+        ("retired", "search", 0, 99),
+    ])
+    conn.execute("INSERT INTO turns VALUES(?,?,?)", (pool, "search", 1))
+    conn.executemany("INSERT INTO pauses VALUES(?,?,?,?)", [
+        (pool, 0, future, "individual limit"), (pool, -1, future, "service unavailable"),
+    ])
+    conn.commit()
+
+exe_dir = m.OLD_APP / "runtime" / ("B" * 20)
+exe_dir.mkdir(parents=True)
+(exe_dir / "python.exe").write_bytes(b"old interpreter must never run")
+(exe_dir / "server.py").write_bytes(b"old server must never run")
+addition = ("\n\n" + m.OLD_RULE).encode()
+record = dict(home=str(profile.home), runtime=exe_dir.name, had_config=True, had_agents=True,
+              addition=base64.b64encode(addition).decode())
+save(m.MCP, record)
+original = b"# User text\r\n"
+agent = original + addition.replace(b"\n", b"\r\n")
+profile.agent.write_bytes(agent)
+config = (
+    "\ufeff# User config\nmodel = 'sample'\n[mcp_servers.other]\ncommand = 'user-tool'\n"
+    "[mcp_servers.tavily_local]\n"
+    f"command = '{exe_dir.as_posix()}/python.exe'\n"
+    f"args = ['-I', '-B', '-u', '{exe_dir.as_posix()}/server.py']\n"
+    "enabled = true\nstartup_timeout_sec = 20\ntool_timeout_sec = 310\n"
+).encode()
+profile.config.write_bytes(config)
+exa = manage.Profile("exa")
+assert exa.inspect()["upgrade"] == ""
+with refuses():
+    act(who=exa)
+exa.root.mkdir(parents=True)
+(exa.root / m.VAULT).write_bytes(b"Independent Exa vault")
+
+# No reads of previous DPAPI bytes until consent, no implicit merge.
+vault = (old / m.VAULT).read_bytes()
+(old / m.VAULT).write_bytes(b"not a vault")
+stale = profile.inspect()
+assert stale["upgrade"] == "available"
+with refuses():
+    act()
+(old / m.VAULT).write_bytes(vault)
+with refuses():
+    profile.run("upgrade", stale["review"])
+new.mkdir(exist_ok=True)
+(new / m.VAULT).write_bytes(b"independent")
+assert profile.inspect()["upgrade"] == "conflict"
+with refuses():
+    act()
+assert (new / m.VAULT).read_bytes() == b"independent"
+(new / m.VAULT).unlink()
+profile.config.write_bytes(config.replace(b"user-tool", b"external").replace(b"310", b"350"))
+with refuses():
+    act()
+profile.config.write_bytes(config)
+cache_backup = (old / m.CACHE).read_bytes()
+save(m.CACHE, dict(Items={first: dict(Time=1, Status="invalid")}, Sent=[], HoldUntil=0))
+with refuses():
+    act()
+(old / m.CACHE).write_bytes(cache_backup)
+with m.guard_old_app(), refuses():
+    act()
+with (old / m.VAULT).open("r+b"), refuses():
+    act()
+assert not list(new.iterdir())
+assert not m.JOURNAL.exists()
+
+# Crash between durable writes: only clean up verified outputs, never a new user's file.
+staged = local_files.encrypt({"staging": True})
+pending = dict(home=str(profile.home), owner="upgrade", before=m.digest(config), after="e" * 64,
+               outputs={"vault": m.digest(staged), "stats": "a" * 64})
+m.JOURNAL.write_bytes(local_files.encrypt(pending))
+(new / m.VAULT).write_bytes(b"unrelated")
+assert profile.inspect()["upgrade"] == "resume"
+with refuses():
+    act()
+assert (new / m.VAULT).read_bytes() == b"unrelated"
+(new / m.VAULT).write_bytes(staged)
+assert act()["message"] == "upgrade-reset"
+assert not m.JOURNAL.exists() and not list(new.iterdir())
+
+# A disabled registration stays disabled. User-authored preferences aren't adopted.
+manual = b"Prefer tavily_local only when explicitly requested."
+with ExitStack() as handles:
+    staged = {}
+    disabled_config = config.replace(b"enabled = true", b"enabled = false")
+    trial = m.legacy_config(profile, m.manifest(), disabled_config, manual, staged, handles)
+    assert not local_files.cfg(trial).unwrap()["mcp_servers"]["tavily_local"]["enabled"]
+    assert "preference" not in staged
+before = snapshot()
+real_test = profile.test
+checks = []
+
+
+def fail_second_handshake():
+    checks.append(1)
+    if len(checks) == 2:
+        raise m.Issue("Simulated failed handshake")
+    return real_test()
+
+
+profile.test = fail_second_handshake
+with refuses():
+    act()
+assert len(checks) == 2
+assert not m.JOURNAL.exists() and not list(new.iterdir()) and not profile.pref_file.exists()
+assert profile.config.read_bytes() == config and profile.agent.read_bytes() == agent
+assert snapshot() == before
+profile.test = real_test
+result = act()
+assert result["upgrade"] == "" and result["message"] == "upgraded"
+assert result["managed"] and result["current"] and not result["custom"]
+assert result["prefOwned"] and result["preference"] == "tavily"
+assert result["owned"] and len(result["present"]) == 6 and not result["modified"]
+assert not result["needsUpdate"] and not result["requires"] and not result["missing"]
+assert profile.agent.read_bytes() == agent and snapshot() == before
+assert all((profile.skills.folder / k).read_bytes() == v for k, v in guides.items())
+assert profile.config.read_bytes().startswith(b"\xef\xbb\xbf# User config")
+doc = local_files.cfg(profile.config.read_bytes()).unwrap()
+assert doc["mcp_servers"]["tavily_local"] == profile.command()
+assert doc["mcp_servers"]["other"] == dict(command="user-tool")
+assert (exa.root / m.VAULT).read_bytes() == b"Independent Exa vault"
+assert not m.JOURNAL.exists()
+assert not any(k in json.dumps(result) for k in fake)
+assert not any(k.encode() in p.read_bytes() for k in fake for p in new.iterdir())
+with refuses():
+    act()
+vault = server.load_vault("tavily")
+assert vault["tokens"] == base["tokens"]
+assert vault["manager"][0]["name"] == "保留名称"
+assert vault["manager"][1]["disabled"] == fake[1]
+last_id = vault["manager"][2]["rid"]
+assert len(last_id) == 32 and last_id != last
+cache = json.loads(server.protect((new / m.CACHE).read_bytes(), True))
+assert list(cache["Items"]) == [last_id] and cache["Items"][last_id]["Cap"] == 1234
+assert cache["HoldUntil"] == 101 and cache["Sent"] == [100]
+router = server.local_router()
+assert router.pauses.stats("search", 2) == {"cursor": 2, "attempts": [9, 14]}
+assert router.pauses.stats("research", 2)["attempts"] == [0, 12]
+assert router.pauses.paused(0) and router.pauses.paused(-1)
+router.pauses.close()
+with closing(sqlite3.connect(new / m.DB)) as db:
+    assert dict(db.execute("SELECT channel,calls FROM counts WHERE rid=?", (disabled,))) == dict(
+        zip(m.CHANNELS, [4, 5, 6, 7, 8])
+    )
+    assert db.execute("SELECT until FROM pauses WHERE rid=?", (disabled,)).fetchone() == (future,)
+
+# Both the imported legacy block and an explicit subsequent preference change are reversible.
+act("install", exa)
+act("preference-on", exa)
+assert exa.inspect()["preference"] == "exa" and m.OLD_RULE.encode() not in profile.agent.read_bytes()
+exa_prefs = profile.agent.read_bytes()
+receipt = profile.skills.receipt
+managed = local_files.state(receipt.read_bytes(), profile.home, profile.skills.owner)
+
+# An earlier trial tagged intact official installs as legacy. Reading
+# that receipt must neither propose a conversion nor rewrite the files.
+receipt.write_bytes(local_files.encrypt(dict(managed, legacy=True)))
+assert not profile.inspect()["needsUpdate"]
+assert all((profile.skills.folder / k).read_bytes() == v for k, v in guides.items())
+
+# A user who opted into the short trial guides can restore the originals
+# through the usual confirmed repair, without touching the Exa preference.
+trial = {k: v for k, v in guides.items() if "/references/" not in k}
+for name in guides:
+    path = profile.skills.folder / name
+    if name not in trial:
+        path.unlink()
+    elif name.endswith("/SKILL.md"):
+        trial[name] = b"short local MCP guide"
+        path.write_bytes(trial[name])
+receipt.write_bytes(local_files.encrypt(dict(managed, files={
+    k: local_files.digest(v) for k, v in trial.items()
+})))
+assert profile.inspect()["needsUpdate"]
+assert (profile.skills.folder / "tavily-search/SKILL.md").read_bytes() == b"short local MCP guide"
+act("update-skills")
+assert not profile.inspect()["needsUpdate"]
+assert all((profile.skills.folder / k).read_bytes() == v for k, v in guides.items())
+
+# Preserve the original commit if 1.0.1 installed a newer GitHub snapshot.
+revision = "a" * 40
+custom = dict(guides)
+ref = "tavily-search/references/map.md"
+custom[ref] += b"\nA different upstream revision."
+custom_path = profile.skills.folder / ref
+custom_path.write_bytes(custom[ref])
+receipt.write_bytes(local_files.encrypt(dict(managed, revision=revision, files={
+    k: local_files.digest(v) for k, v in custom.items()
+})))
+assert not profile.inspect()["needsUpdate"]
+custom_path.unlink()
+assert profile.inspect()["repairFromGithub"] and profile.inspect()["needsUpdate"]
+fetch = github.snapshot
 try:
-    move.migrate()
-except sqlite3.DatabaseError:
-    pass
-else:
-    raise AssertionError('corrupt database accepted')
-assert db.read_bytes() == b'corrupt database' and not data.exists()
-reset()
-configure()
-m.CONFIG.write_bytes(m.CONFIG.read_bytes() + b'env = { MY_VARIABLE = "keep" }\n')
-before = m.CONFIG.read_bytes()
-refused('config')
-assert m.CONFIG.read_bytes() == before and not data.exists()
-configure()
-m.CONFIG.write_bytes(m.CONFIG.read_bytes() + b'\n[mcp_servers.shared]\ncommand = "' +
-                     (old / 'server.py').as_posix().encode() + b'"\nenabled = false\n')
-refused('config')
-passed('two vaults, corrupt database, custom launch and shared service refuse destructive migration')
+    github.snapshot = lambda *_: (github.VERSION, guides)
+    with refuses():
+        act("update-skills")
+    assert not custom_path.exists()
 
-reset()
-outside = home / 'do-not-touch'
-outside.hardlink_to(old / 'pool.dpapi')
-refused('invalid')
-assert outside.read_bytes() == vault and not data.exists()
-outside.unlink()
-(old / m.SKILLSTATE.name).write_bytes(m.encrypt(dict(home=str(home / 'other-profile'))))
-try:
-    move.migrate()
-except m.Issue:
-    pass
-else:
-    raise AssertionError('accepted another Codex profile')
-assert not data.exists() and (old / m.SKILLSTATE.name).exists()
-passed('linked vault and a Skills record for a different Codex profile stay in place')
+    def matching_snapshot(commit, baseline):
+        assert commit == revision and baseline == guides
+        return github.VERSION, custom
 
-reset()
-debug = b'# original local service fixture'
-m.LEGACY.write_bytes(debug)
-m.OLD_FILES.mkdir()
-for name in ('config.toml', 'AGENTS.md'):
-    (m.OLD_FILES / name).write_bytes(b'old backup')
-doc = m.cfg(base)
-m.change(doc, ['mcp_servers', m.LOCAL], m.command(old))
-m.CONFIG.write_bytes(m.dump(doc, base))
-with replace(m, 'LEGACY_HASH', hashlib.sha256(debug).hexdigest()):
-    move.migrate()
-ready()
-assert m.main('inspect')['current'] and not m.main('uninstall')['active']
-assert m.CONFIG.read_bytes().startswith(base) and not m.AGENTS.exists()
-passed('original debug script and its backups are retired without restoring them')
-
-reset()
-configure()
-before = m.CONFIG.read_bytes()
-pref = m.AGENTS.read_bytes()
-original = m.put
-
-
-def fail_commit(path, a, b):
-    if path == move.JOURNAL and b and m.state(b)['phase'] == 'confirmed':
-        assert m.CONFIG.read_bytes() != before
-        raise move.Stop('injected')
-    original(path, a, b)
-
-
-with replace(m, 'put', fail_commit):
-    refused('injected')
-assert m.CONFIG.read_bytes() == before and m.AGENTS.read_bytes() == pref
-assert not data.exists() and not move.JOURNAL.exists() and (old / 'pool.dpapi').read_bytes() == vault
-
-
-def failed_handshake():
-    raise move.Stop('handshake')
-
-
-with replace(m, 'test', failed_handshake):
-    refused('handshake')
-assert m.CONFIG.read_bytes() == before and not data.exists()
-move.migrate()
-ready()
-assert m.CONFIG.read_bytes().startswith(base)
-assert m.cfg(m.read(m.CONFIG)).unwrap()['mcp_servers'][m.LOCAL] == dict(m.command(), enabled=False)
-assert m.AGENTS.read_bytes() == pref and m.main('inspect')['managed']
-assert not m.main('uninstall')['managed']
-passed('rollback on failed handshake or commit, disabled MCP and unrelated TOML retained, uninstall works')
-
-
-class Interrupted(BaseException):
-    pass
-
-
-def shutdown(*args):
-    raise Interrupted()
-
-
-def interrupted():
-    try:
-        move.migrate()
-    except Interrupted:
-        assert move.JOURNAL.is_file() and (old / 'pool.dpapi').is_file()
-    else:
-        raise AssertionError('expected a simulated shutdown')
-
-
-for module, function in ((move, 'stage'), (m, 'test'), (move, 'cleanup')):
-    reset()
-    configure()
-    with replace(module, function, shutdown):
-        interrupted()
-    move.migrate()
-    ready()
-    assert not m.main('inspect')['active']
-    move.migrate()
-    ready()
-passed('interrupted during copy, before switching, and after verification. Restart resumes each phase')
-
-reset()
-configure()
-health = server.Cooldowns(db, pool)
-assert health.reserve('map', 2, set()) == 0
-health.close()
-with replace(move, 'cleanup', shutdown):
-    interrupted()
-health = server.Cooldowns(data / move.DB, pool)
-assert health.reserve('map', 2, set()) == 1
-health.close()
-move.migrate()
-ready()
-health = server.Cooldowns(data / move.DB, pool)
-assert health.stats('map', 2)['attempts'] == [1, 1]
-health.close()
-passed('cleanup retry preserves calls already made through the new MCP')
-
-reset()
-configure()
-with replace(move, 'cleanup', shutdown):
-    interrupted()
-(old / 'pool.dpapi').write_bytes(b'modified by a separate process')
-refused('conflict')
-assert server.VAULT.read_bytes() == vault and (old / 'pool.dpapi').read_bytes() != vault
-(old / 'pool.dpapi').write_bytes(vault)
-move.migrate()
-ready()
-passed('do not delete an old file changed before cleanup')
-
-# Execute only known release payloads. Fixtures are optional, local and excluded from source packages.
-archives = {
-    'v110': 'A45137E4F73C205497F87D35423CECE4B7DA615AE61BD9C54CE8BA2719F0B19F',
-    'v120': 'C57ACBEBE5E783AB013FCEA219F6596690D1100C8E40E799B5CE51A5B96636DE',
-    'rc1': '3E8CAD058F14D28E9E8F9B6FD0D3B5D69654C6B536CEA9473C0A2DFA94E52938',
-    'tauri-early': '795403C604C81597760CA6D34E7BC5157346AF551A0678CAA698F23C78F4D3F8',
-    'tauri-preview': 'B7D3D870018351879BE9055CC4AC161E204572A23148DE16DC79681CADBF540B',
-    'tauri-100': '5AC03A1763531A89325EEEF5B840CC07DA4A5A0D4ACA8CAF0B3658411E0244D7',
-}
-
-
-def extract(label):
-    archive = tests / 'fixtures' / (label + '-fixture.zip')
-    expected = archives[label]
-    assert hashlib.sha256(archive.read_bytes()).hexdigest().upper() == expected
-    folder = old / 'runtime' / expected[:20]
-    with zipfile.ZipFile(archive) as z:
-        z.extractall(folder)
-    return folder
-
-
-for label in archives:
-    if not (tests / 'fixtures' / (label + '-fixture.zip')).is_file():
-        continue
-    reset()
-    previous = extract(label)
-    m.CONFIG.write_bytes(base)
-    m.AGENTS.write_bytes(b'# user preference\n')
-    with_skills = label == 'tauri-100'
-    for action in (['offline', 'install-prefer'] if with_skills else ['install-prefer']):
-        reply = subprocess.run([str(previous / 'python.exe'), '-I', '-B', 'manage.py', action],
-                               cwd=previous, capture_output=True, check=True, timeout=20)
-        result = json.loads(reply.stdout)
-        assert 'error' not in result, result.get('error')
-    assert result['current']
-    pref = m.AGENTS.read_bytes()
-    if with_skills:
-        if (tests / 'fixtures' / 'tauri-early-fixture.zip').exists():
-            extract('tauri-early')
-        skills = (old / m.SKILLSTATE.name).read_bytes()
-        with subprocess.Popen([str(previous / 'python.exe'), '-I', '-B', 'server.py'], cwd=previous,
-                              stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
-            try:
-                refused('busy')
-                assert not data.exists() and (old / 'pool.dpapi').read_bytes() == vault
-            finally:
-                proc.communicate(timeout=10)
-        # A process killed after removing the launcher leaves an incomplete
-        # runtime that cannot be recognized by its on-disk fingerprint alone.
-        def stop_during_cleanup(path, a, b):
-            original(path, a, b)
-            if path == previous / 'python.exe' and b is None:
-                shutdown()
-
-        with replace(m, 'put', stop_during_cleanup):
-            interrupted()
-        assert not (previous / 'python.exe').exists() and (previous / 'server.py').is_file()
-    move.migrate()
-    ready()
-    info = m.main('inspect')
-    assert info['current'] and info['managed'] and info['pref_owned']
-    assert m.AGENTS.read_bytes() == pref and m.CONFIG.read_bytes().startswith(base)
-    assert not m.BACKUP.exists() and 'orig' not in m.state(m.read(m.RECEIPT))
-    if with_skills:
-        assert m.read(m.SKILLSTATE) == skills and info['manual'] == 6 and info['owned']
-        assert not m.main('remove-skills')['owned']
-    assert not m.main('uninstall')['active'] and m.AGENTS.read_bytes() == b'# user preference\n'
-    passed('actual ' + label + ' moves encrypted records, updates config, retires runtime and preserves preferences')
-
-reset()
-shutil.rmtree(old)
-web.unlink()
-web.parent.rmdir()
+    github.snapshot = matching_snapshot
+    act("update-skills")
+    assert custom_path.read_bytes() == custom[ref]
+    assert not profile.inspect()["needsUpdate"]
+finally:
+    github.snapshot = fetch
+assert profile.agent.read_bytes() == exa_prefs
+act("preference-off", exa)
+assert profile.agent.read_bytes() == original
+act("remove-skills")
+act("uninstall")
+assert profile.inspect()["upgrade"] == "" and not profile.inspect()["managed"]
+assert snapshot() == before and exa.inspect()["current"]

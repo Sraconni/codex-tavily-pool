@@ -2,10 +2,10 @@ import { useLocale } from "@/i18n";
 import { useRef, useState, type FormEvent } from "react";
 import type { Manager } from "@/hooks/useManager";
 import type { KeyRow } from "@/lib/api";
-import { nextName } from "@/lib/pool";
+import { nextName, looksLikeKey } from "@/lib/pool";
 import { Button, Modal, Note, Switch } from "./ui/core";
 import * as K from "./icons";
-import { Distribution, Mask } from "./Detail";
+import { Distribution, ExaUsage, Mask } from "./Detail";
 import { LicenseReader } from "./LicenseReader";
 
 function Form({ manager: m, row }: { manager: Manager; row?: KeyRow }) {
@@ -15,6 +15,7 @@ function Form({ manager: m, row }: { manager: Manager; row?: KeyRow }) {
   const [replacement, setReplacement] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const name = useRef<HTMLInputElement>(null);
+  const group = useRef<HTMLInputElement>(null);
   const token = useRef<HTMLInputElement>(null);
   const last = row?.enabled && !enabled && keys.filter((k) => k.enabled).length === 1;
   function submit(e: FormEvent) {
@@ -22,12 +23,22 @@ function Form({ manager: m, row }: { manager: Manager; row?: KeyRow }) {
     if (m.working) return;
     const value = token.current?.value.trim() || "";
     const label = name.current?.value.trim() || "";
-    if (!label || /tvly-/i.test(label)) {
+    const team = group.current?.value.trim() || "";
+    if (
+      !label ||
+      looksLikeKey(label) ||
+      looksLikeKey(team) ||
+      (value && (label.includes(value) || team.includes(value)))
+    ) {
       m.setProblem(t.nameRequired);
       return;
     }
-    if ((!row || value) && !/^tvly-[A-Za-z0-9_.-]{16,200}$/.test(value)) {
-      m.setProblem(t.keyRequired);
+    const valid =
+      m.provider === "exa"
+        ? /^(?!tvly-)[a-z0-9_.-]{16,200}$/i.test(value)
+        : /^tvly-[A-Za-z0-9_.-]{16,200}$/.test(value);
+    if ((!row || value) && !valid) {
+      m.setProblem(m.provider === "exa" ? t.exaRequired : t.keyRequired);
       return;
     }
     if ((last || (row && value)) && !confirm) {
@@ -37,12 +48,12 @@ function Form({ manager: m, row }: { manager: Manager; row?: KeyRow }) {
     if (token.current) token.current.value = "";
     setConfirm(false);
     setReplacement(false);
-    if (row) void m.change({ kind: "edit", id: row.id, name: label, enabled, token: value || null });
-    else void m.change({ kind: "add", name: label, enabled, token: value });
+    if (row) void m.change({ kind: "edit", team, id: row.id, name: label, enabled, token: value || null });
+    else void m.change({ kind: "add", team, name: label, enabled, token: value });
   }
   return (
     <Modal
-      title={row ? t.editKey : t.addKey}
+      title={m.service.name + " · " + (row ? t.editKey : t.addKey)}
       onDismiss={m.close}
       locked={m.working}
       intro={
@@ -76,13 +87,13 @@ function Form({ manager: m, row }: { manager: Manager; row?: KeyRow }) {
             autoComplete="off"
             disabled={m.working}
             onPaste={(e) => {
-              if (/tvly-/i.test(e.clipboardData.getData("text"))) {
+              if (looksLikeKey(e.clipboardData.getData("text"))) {
                 e.preventDefault();
                 m.setProblem(t.pasteKey);
               }
             }}
             onInput={(e) => {
-              if (/tvly-/i.test(e.currentTarget.value)) e.currentTarget.value = "";
+              if (looksLikeKey(e.currentTarget.value)) e.currentTarget.value = "";
             }}
           />
         </label>
@@ -94,7 +105,7 @@ function Form({ manager: m, row }: { manager: Manager; row?: KeyRow }) {
             autoComplete="new-password"
             aria-label="API Key"
             ref={token}
-            placeholder="tvly-…"
+            placeholder={m.provider === "exa" ? "Exa API Key" : "tvly-…"}
             required={!row}
             maxLength={256}
             disabled={m.working}
@@ -102,6 +113,27 @@ function Form({ manager: m, row }: { manager: Manager; row?: KeyRow }) {
           />
           <small>{t.maskHelp}</small>
         </label>
+        {m.provider === "exa" && (
+          <label className="field">
+            <span>{t.teamOptional}</span>
+            <input
+              ref={group}
+              maxLength={28}
+              autoComplete="off"
+              spellCheck={false}
+              placeholder={t.defaultTeam}
+              defaultValue={row?.team ?? ""}
+              disabled={m.working}
+              onPaste={(e) => {
+                if (looksLikeKey(e.clipboardData.getData("text"))) {
+                  e.preventDefault();
+                  m.setProblem(t.pasteKey);
+                }
+              }}
+            />
+            <small>{t.teamHelp}</small>
+          </label>
+        )}
         <label className="enable-row">
           {t.rotate}
           <Switch
@@ -137,19 +169,11 @@ function Help({ manager: m }: { manager: Manager }) {
       <div className="help-list">
         <section>
           <h3>{t.start}</h3>
-          <p>{t.startHelp}</p>
-        </section>
-        <section>
-          <h3>{t.keysRotation}</h3>
-          <p>{t.keysHelp}</p>
-        </section>
-        <section>
-          <h3>{t.checks}</h3>
-          <p>{t.checksHelp}</p>
-        </section>
-        <section>
-          <h3>{t.storage}</h3>
-          <p>{t.storageHelp}</p>
+          <ol>
+            {t.startHelp.map((step) => (
+              <li key={step}>{step}</li>
+            ))}
+          </ol>
         </section>
         <section className="shortcuts">
           <kbd>Ctrl F</kbd>
@@ -176,7 +200,8 @@ export function Dialogs({ manager: m }: { manager: Manager }) {
   if (d.kind === "usage")
     return (
       <Modal title={d.key.name} intro={<Mask row={d.key} />} onDismiss={m.close}>
-        <Distribution calls={d.key.calls} />
+        {m.provider === "exa" && <ExaUsage row={d.key} />}
+        <Distribution calls={d.key.calls} channels={m.data?.channels ?? []} />
       </Modal>
     );
   if (d.kind === "add" || d.kind === "edit")
@@ -188,17 +213,18 @@ export function Dialogs({ manager: m }: { manager: Manager }) {
   let go: () => void;
   if (d.kind === "setup") {
     ({ title, body, accept, danger = false } = d);
-    go = () => void m.component(d.action);
+    go = () => void m.component(d.action, d.provider, d.review);
   } else if (d.kind === "import") {
-    title = t.confirmImport;
+    title = m.service.name + " · " + t.confirmImport;
     body = t.importBody(d.preview.count, d.preview.skipped);
+    if (m.provider === "exa") body += "\n\n" + t.teamHelp;
     accept = t.importKeys;
     go = () => void m.acceptImport(d.preview);
   } else if ("key" in d) {
     const key = d.key;
     const removing = d.kind === "delete";
     title = removing ? t.confirmDelete : t.confirmDisable;
-    body = `${key.name}　tvly-•••• ${key.suffix}\n\n`;
+    body = `${key.name}　•••• ${key.suffix}\n\n`;
     body += removing ? t.deleteHelp : t.disableHelp;
     if (key.enabled && m.data?.keys.filter((k) => k.enabled).length === 1) body += "\n\n" + t.lastWarning;
     accept = removing ? t.deleteConfirm : t.disableConfirm;
@@ -214,7 +240,7 @@ export function Dialogs({ manager: m }: { manager: Manager }) {
       {m.problem && <Note tone="danger">{m.problem}</Note>}
       {locked && (
         <Note tone="blue" icon={K.Clock}>
-          {m.setupAction?.endsWith("-switch") ? t.waitingCodex : t.processing}
+          {t.processing}
         </Note>
       )}
       <div className="dialog-actions">

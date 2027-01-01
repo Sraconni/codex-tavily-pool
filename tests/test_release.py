@@ -1,18 +1,19 @@
 """Exercise release gates locally. No GitHub credentials, tag writes or network calls."""
-from io import BytesIO
-from pathlib import Path
 import os
 import sys
 import tarfile
 import tempfile
 import unittest
-from unittest.mock import patch
 import zipfile
+from io import BytesIO
+from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / ".github/scripts"))
 import licenses
 import release
+
 import package
 
 
@@ -75,8 +76,10 @@ class ReleaseTests(unittest.TestCase):
             receipt.write_text(package.inputs() + package.digest(exe), encoding="utf-8")
             sums.write_bytes(package.checksums(exe).encode("ascii"))
             hashes = release.verify_assets()
-            self.assertEqual(set(hashes), {"codex-tavily-pool.exe", "SHA256SUMS"})
-            title, body = release.notes("abc123")
+            self.assertEqual(set(hashes), {"research-switch.exe", "SHA256SUMS"})
+            with patch.object(Path, "read_text", return_value=f"# [{package.VERSION}] Fixture\n{{commit}}"):
+                title, body = release.notes("abc123")
+            self.assertEqual(body, "abc123")
             self.assertNotIn("{commit}", body)
             uploaded = [{"name": key, "digest": "sha256:" + value} for key, value in hashes.items()]
             draft = {"target_commitish": "abc123", "tag_name": package.VERSION, "draft": True,

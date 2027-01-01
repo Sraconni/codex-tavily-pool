@@ -4,3 +4,6 @@
 *.whl binary
 *.png binary
 *.ico binary
+
+# Retain exact upstream logo bytes for attribution and integrity checks.
+src/assets/providers/*.svg -text
